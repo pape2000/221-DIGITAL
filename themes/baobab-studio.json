@@ -1,0 +1,28 @@
+{
+  "slug": "baobab-studio", "name": "Baobab Studio", "category": "portfolio", "price_xof": 0, "min_plan_rank": 2, "version": "1.0.0",
+  "description": "Un thème audacieux pour créatifs, agences et indépendants qui veulent montrer leur travail.",
+  "tags": ["portfolio", "créatif", "sombre"],
+  "definition": {
+    "tokens": { "colors": { "primary": "#FFB400", "secondary": "#0B0B0F", "background": "#111117", "surface": "#1B1B24", "text": "#F4F4F6", "muted": "#A3A3B2", "onPrimary": "#0B0B0F" }, "fonts": { "heading": "Space Grotesk", "body": "Inter" }, "radius": 4, "layout": "bold" },
+    "options": ["colors.primary", "colors.background", "colors.text", "fonts.heading", "fonts.body", "radius"],
+    "sections": ["hero", "portfolio", "services", "clients", "testimonials", "team", "process", "cta", "text", "contact", "gallery", "stats"],
+    "defaults": {
+      "settings": { "identity": { "name": "Studio", "tagline": "Design, image, digital." }, "seo": { "title": "Studio — portfolio", "description": "Découvrez nos réalisations." } },
+      "navigation": [ { "label": "Travaux", "url": "/" }, { "label": "Studio", "url": "/studio" }, { "label": "Contact", "url": "/contact" } ],
+      "pages": [
+        { "path": "/", "title": "Travaux", "sections": [
+          { "type": "hero", "content": { "eyebrow": "Studio créatif", "title": "Nous donnons forme aux idées", "subtitle": "Identités visuelles, sites et campagnes qui marquent les esprits.", "buttons": [ { "label": "Démarrer un projet", "url": "/contact" } ] } },
+          { "type": "portfolio", "content": { "eyebrow": "Sélection", "title": "Projets récents", "columns": 3, "items": [ { "title": "Identité Kër", "sub": "Branding" }, { "title": "Campagne Lumière", "sub": "Publicité" }, { "title": "Site Ndar", "sub": "Web" } ] } },
+          { "type": "clients", "style": { "tone": "surface" }, "content": { "eyebrow": "Clients", "title": "Ils nous ont fait confiance", "items": [ { "title": "Client 1" }, { "title": "Client 2" }, { "title": "Client 3" }, { "title": "Client 4" } ] } }
+        ] },
+        { "path": "/studio", "title": "Studio", "sections": [
+          { "type": "text", "content": { "eyebrow": "Le studio", "title": "Petite équipe, grandes idées", "text": "Nous travaillons main dans la main avec nos clients pour créer des projets justes et durables." } },
+          { "type": "services", "style": { "tone": "surface" }, "content": { "title": "Expertises", "columns": 3, "items": [ { "icon": "spark", "title": "Branding" }, { "icon": "globe", "title": "Web" }, { "icon": "bolt", "title": "Motion" } ] } }
+        ] },
+        { "path": "/contact", "title": "Contact", "sections": [
+          { "type": "cta", "content": { "title": "Un projet en tête ?", "subtitle": "Racontez-nous tout.", "buttons": [ { "label": "Écrire au studio", "url": "mailto:hello@exemple.sn" } ] } }
+        ] }
+      ]
+    }
+  }
+}

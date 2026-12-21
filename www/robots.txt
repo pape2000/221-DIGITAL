@@ -1,0 +1,7 @@
+User-agent: *
+Allow: /
+Disallow: /app/
+Disallow: /api/
+Disallow: /legacy/
+Disallow: /gestionnaire
+Sitemap: https://www.221.digital/sitemap.xml

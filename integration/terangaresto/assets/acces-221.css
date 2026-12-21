@@ -1,0 +1,7 @@
+/* À ajouter à la fin de assets/css/admin-3.css */
+#view-admin-console .tr-acces{position:relative;display:inline-flex;margin-left:6px;vertical-align:middle}
+#view-admin-console .tr-acces-fleche{background:none;border:0;color:#aab7ca;cursor:pointer;padding:2px 6px;font-size:11px;line-height:1;border-radius:6px}
+#view-admin-console .tr-acces-fleche:hover,#view-admin-console .tr-acces-fleche[aria-expanded=true]{color:#fff;background:rgba(255,255,255,.1)}
+#view-admin-console .tr-acces-menu{position:absolute;bottom:calc(100% + 6px);left:0;min-width:150px;background:#fff;border-radius:10px;box-shadow:0 10px 30px rgba(16,24,39,.25);padding:6px;z-index:40}
+#view-admin-console .tr-acces-221{display:block;width:100%;text-align:left;border:0;background:none;padding:8px 10px;border-radius:8px;font:600 12px inherit;color:#142C6E;cursor:pointer}
+#view-admin-console .tr-acces-221:hover{background:#EEF3FF}

@@ -1,25 +1,170 @@
 {
   "cleanUrls": false,
   "trailingSlash": false,
+  "buildCommand": "npm run build",
   "rewrites": [
-    { "source": "/gestionnaire", "destination": "/gestionnaire/index.html" },
-    { "source": "/robots.txt", "destination": "/api/index?r=seo/robots" },
-    { "source": "/sitemap.xml", "destination": "/api/index?r=seo/sitemap" },
-    { "source": "/api/:path*", "destination": "/api/index?r=:path*" }
+    {
+      "source": "/api/:path*",
+      "destination": "/api/index?r=:path*"
+    },
+    {
+      "source": "/robots.txt",
+      "has": [
+        {
+          "type": "host",
+          "value": "www.221.digital"
+        }
+      ],
+      "destination": "/www/robots.txt"
+    },
+    {
+      "source": "/sitemap.xml",
+      "has": [
+        {
+          "type": "host",
+          "value": "www.221.digital"
+        }
+      ],
+      "destination": "/www/sitemap.xml"
+    },
+    {
+      "source": "/robots.txt",
+      "has": [
+        {
+          "type": "host",
+          "value": "221.digital"
+        }
+      ],
+      "destination": "/www/robots.txt"
+    },
+    {
+      "source": "/sitemap.xml",
+      "has": [
+        {
+          "type": "host",
+          "value": "221.digital"
+        }
+      ],
+      "destination": "/www/sitemap.xml"
+    },
+    {
+      "source": "/",
+      "has": [
+        {
+          "type": "host",
+          "value": "www.221.digital"
+        }
+      ],
+      "destination": "/www/index.html"
+    },
+    {
+      "source": "/",
+      "has": [
+        {
+          "type": "host",
+          "value": "221.digital"
+        }
+      ],
+      "destination": "/www/index.html"
+    },
+    {
+      "source": "/",
+      "has": [
+        {
+          "type": "host",
+          "value": "(.*)\\.vercel\\.app"
+        }
+      ],
+      "destination": "/www/index.html"
+    },
+    {
+      "source": "/app",
+      "destination": "/app/index.html"
+    },
+    {
+      "source": "/gestionnaire",
+      "destination": "/legacy/gestionnaire/index.html"
+    },
+    {
+      "source": "/:path*",
+      "missing": [
+        {
+          "type": "host",
+          "value": "www.221.digital"
+        },
+        {
+          "type": "host",
+          "value": "221.digital"
+        },
+        {
+          "type": "host",
+          "value": "(.*)\\.vercel\\.app"
+        }
+      ],
+      "destination": "/api/index?r=render&p=/:path*"
+    }
   ],
   "headers": [
-    { "source": "/gestionnaire(.*)", "headers": [
-      { "key": "X-Robots-Tag", "value": "noindex, nofollow" },
-      { "key": "Cache-Control", "value": "no-store" },
-      { "key": "X-Frame-Options", "value": "DENY" },
-      { "key": "Referrer-Policy", "value": "same-origin" },
-      { "key": "X-Content-Type-Options", "value": "nosniff" }
-    ] },
-    { "source": "/api/(.*)", "headers": [
-      { "key": "X-Content-Type-Options", "value": "nosniff" },
-      { "key": "X-Robots-Tag", "value": "noindex" }
-    ] },
-    { "source": "/(schema|sections-render)\\.js", "headers": [ { "key": "Cache-Control", "value": "public, max-age=0, must-revalidate" } ] }
+    {
+      "source": "/app/(.*)",
+      "headers": [
+        {
+          "key": "X-Frame-Options",
+          "value": "DENY"
+        },
+        {
+          "key": "Referrer-Policy",
+          "value": "strict-origin-when-cross-origin"
+        },
+        {
+          "key": "X-Content-Type-Options",
+          "value": "nosniff"
+        },
+        {
+          "key": "Permissions-Policy",
+          "value": "camera=(), microphone=(), geolocation=()"
+        }
+      ]
+    },
+    {
+      "source": "/app/assets/(.*)",
+      "headers": [
+        {
+          "key": "Cache-Control",
+          "value": "public, max-age=300, must-revalidate"
+        }
+      ]
+    },
+    {
+      "source": "/legacy/(.*)",
+      "headers": [
+        {
+          "key": "X-Robots-Tag",
+          "value": "noindex, nofollow"
+        },
+        {
+          "key": "Cache-Control",
+          "value": "no-store"
+        }
+      ]
+    },
+    {
+      "source": "/api/(.*)",
+      "headers": [
+        {
+          "key": "X-Content-Type-Options",
+          "value": "nosniff"
+        },
+        {
+          "key": "X-Robots-Tag",
+          "value": "noindex"
+        }
+      ]
+    }
   ],
-  "functions": { "api/index.js": { "maxDuration": 30 } }
+  "functions": {
+    "api/index.js": {
+      "maxDuration": 30
+    }
+  }
 }

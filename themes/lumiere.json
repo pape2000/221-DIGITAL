@@ -1,0 +1,23 @@
+{
+  "slug": "lumiere", "name": "Lumière", "category": "boutique", "price_xof": 10000, "min_plan_rank": 1, "version": "1.0.0",
+  "description": "Élégant et lumineux, idéal pour les boutiques de mode, beauté et créateurs.",
+  "tags": ["boutique", "mode", "élégant"],
+  "definition": {
+    "tokens": { "colors": { "primary": "#9B6B43", "secondary": "#1E1A17", "background": "#FFFFFF", "surface": "#F7F2EC", "text": "#1E1A17", "muted": "#7D726A", "onPrimary": "#FFFFFF" }, "fonts": { "heading": "Cormorant Garamond", "body": "Montserrat" }, "radius": 0, "layout": "elegant" },
+    "options": ["colors.primary", "colors.secondary", "colors.surface", "fonts.heading", "fonts.body", "radius"],
+    "sections": ["hero", "about", "gallery", "portfolio", "pricing", "testimonials", "faq", "cta", "text", "contact"],
+    "defaults": {
+      "settings": { "identity": { "name": "Votre boutique", "tagline": "L’élégance au quotidien." }, "seo": { "title": "Votre boutique", "description": "Découvrez nos collections." } },
+      "navigation": [ { "label": "Accueil", "url": "/" }, { "label": "Collections", "url": "/collections" }, { "label": "Contact", "url": "/contact" } ],
+      "pages": [
+        { "path": "/", "title": "Accueil", "sections": [
+          { "type": "hero", "content": { "eyebrow": "Nouvelle collection", "title": "L’élégance, simplement", "subtitle": "Des pièces choisies avec soin, pour toutes les occasions.", "buttons": [ { "label": "Découvrir", "url": "/collections" } ] } },
+          { "type": "portfolio", "style": { "tone": "surface" }, "content": { "eyebrow": "Collections", "title": "À la une", "columns": 3, "items": [ { "title": "Wax contemporain", "sub": "Collection été" }, { "title": "Accessoires", "sub": "Fait main" }, { "title": "Cérémonie", "sub": "Sur mesure" } ] } },
+          { "type": "testimonials", "content": { "title": "Nos clientes en parlent", "columns": 2, "items": [ { "text": "Des pièces magnifiques et un service attentionné.", "title": "Mariama", "rating": 5 }, { "text": "Livraison rapide, qualité au rendez-vous.", "title": "Khady", "rating": 5 } ] } }
+        ] },
+        { "path": "/collections", "title": "Collections", "sections": [ { "type": "gallery", "content": { "eyebrow": "Galerie", "title": "Nos créations", "columns": 3, "items": [] } } ] },
+        { "path": "/contact", "title": "Contact", "sections": [ { "type": "contact", "content": { "title": "Nous trouver", "text": "Commandes et rendez-vous sur WhatsApp.", "items": [ { "icon": "chat", "title": "WhatsApp", "text": "+221 00 000 00 00", "url": "https://wa.me/221000000000" } ] } } ] }
+      ]
+    }
+  }
+}

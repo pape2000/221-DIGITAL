@@ -1,0 +1,29 @@
+{
+  "slug": "teranga-saveurs", "name": "Saveurs", "category": "restaurant", "price_xof": 0, "min_plan_rank": 1, "version": "1.0.0",
+  "description": "Chaleureux et gourmand, pensé pour les restaurants, traiteurs et pâtisseries.",
+  "tags": ["restaurant", "carte", "chaleureux"],
+  "definition": {
+    "tokens": { "colors": { "primary": "#C8553D", "secondary": "#2B1D14", "background": "#FFFBF5", "surface": "#F6EBDD", "text": "#2B1D14", "muted": "#7A6656", "onPrimary": "#FFFFFF" }, "fonts": { "heading": "Playfair Display", "body": "DM Sans" }, "radius": 10, "layout": "elegant" },
+    "options": ["colors.primary", "colors.secondary", "colors.background", "fonts.heading", "fonts.body", "radius"],
+    "sections": ["hero", "about", "menu", "gallery", "testimonials", "stats", "faq", "cta", "text", "contact", "team"],
+    "defaults": {
+      "settings": { "identity": { "name": "Votre restaurant", "tagline": "Cuisine maison, produits frais." }, "seo": { "title": "Votre restaurant", "description": "Découvrez notre carte et réservez votre table." } },
+      "navigation": [ { "label": "Accueil", "url": "/" }, { "label": "La carte", "url": "/carte" }, { "label": "Contact", "url": "/contact" } ],
+      "pages": [
+        { "path": "/", "title": "Accueil", "sections": [
+          { "type": "hero", "content": { "eyebrow": "Bienvenue", "title": "Une cuisine généreuse, faite avec amour", "subtitle": "Des recettes de saison préparées chaque jour avec des produits frais.", "buttons": [ { "label": "Voir la carte", "url": "/carte" }, { "label": "Réserver", "url": "/contact", "style": "ghost" } ] } },
+          { "type": "about", "style": { "tone": "surface" }, "content": { "eyebrow": "Notre histoire", "title": "La passion du goût", "text": "Depuis notre ouverture, nous partageons une cuisine authentique dans un cadre convivial.", "items": [ { "title": "Produits locaux" }, { "title": "Fait maison" }, { "title": "Sur place ou à emporter" } ] } },
+          { "type": "menu", "content": { "eyebrow": "Spécialités", "title": "Nos incontournables", "items": [ { "title": "Thiéboudiène", "text": "Riz au poisson, légumes du jour", "value": "4 500 F" }, { "title": "Yassa poulet", "text": "Oignons confits, citron", "value": "3 500 F" }, { "title": "Mafé", "text": "Sauce arachide, bœuf tendre", "value": "4 000 F" }, { "title": "Jus de bissap", "text": "Fait maison", "value": "1 000 F" } ] } },
+          { "type": "cta", "content": { "title": "Réservez votre table", "subtitle": "Par téléphone ou sur WhatsApp.", "buttons": [ { "label": "Nous appeler", "url": "tel:+221000000000" } ] } }
+        ] },
+        { "path": "/carte", "title": "La carte", "sections": [
+          { "type": "menu", "content": { "eyebrow": "Entrées", "title": "Pour commencer", "items": [ { "title": "Pastels", "text": "Farcis au poisson", "value": "2 000 F" }, { "title": "Salade fraîcheur", "value": "2 500 F" } ] } },
+          { "type": "menu", "style": { "tone": "surface" }, "content": { "eyebrow": "Plats", "title": "Plats du jour", "items": [ { "title": "Thiéboudiène", "value": "4 500 F" }, { "title": "Yassa poisson", "value": "4 000 F" }, { "title": "Poulet braisé", "value": "4 500 F", "sub": "Le plus demandé" } ] } }
+        ] },
+        { "path": "/contact", "title": "Contact", "sections": [
+          { "type": "contact", "content": { "eyebrow": "Infos pratiques", "title": "Venez nous voir", "text": "Ouvert tous les jours de 11 h à 23 h.", "items": [ { "icon": "phone", "title": "Réservation", "text": "+221 00 000 00 00", "url": "tel:+221000000000" }, { "icon": "pin", "title": "Adresse", "text": "Dakar, Sénégal" }, { "icon": "clock", "title": "Horaires", "text": "11 h – 23 h" } ] } }
+        ] }
+      ]
+    }
+  }
+}

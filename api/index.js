@@ -1,11 +1,23 @@
 'use strict';
-const crypto = require('crypto');
-const auth = require('../lib/auth');
-const C = require('../lib/content');
-const { getJSON, updateJSON, store } = require('../lib/store');
+/* 221 DIGITAL — point d'entrée serveur unique (Vercel). Routes :
+   GET  render                      rendu public d'un site client (par nom d'hôte)
+   GET  config                      configuration publique du navigateur (URL + clé publique Supabase)
+   POST payments/checkout           démarre un paiement PayTech (jeton de session obligatoire)
+   POST payments/ipn                notification PayTech (signature vérifiée, idempotente)
+   POST domains/check               vérifie un domaine personnalisé du client
+   POST owner-sso/issue             propriétaire 221 → jeton vers l'administration TerangaResto
+   POST owner-sso/accept            jeton TerangaResto → session propriétaire 221 Digital
+   *    legacy/*                    ancien site vitrine mono-client (lecture du contenu Blob existant)
+*/
+const S = require('../lib/supa');
+const PT = require('../lib/paytech');
+const SSO = require('../lib/owner-sso');
+const D = require('../lib/domains');
+const R = require('../lib/render');
 
-const MAX_JSON = 3 * 1024 * 1024, MAX_IMG = 4 * 1024 * 1024;
-const SITE = 'https://www.221.digital';
+const ROOT_HOSTS = new Set(['221.digital', 'www.221.digital']);
+const env = (k, d) => process.env[k] || d || '';
+const SITE = () => env('PUBLIC_SITE_URL', 'https://www.221.digital');
 
 function send(res, status, obj, headers) {
   res.statusCode = status;
@@ -17,186 +29,165 @@ function send(res, status, obj, headers) {
 }
 const fail = (res, status, error, code) => send(res, status, { ok: false, error, code: code || '' });
 
-function readBody(req, limit) {
+function readBody(req, limit = 65536) {
+  if (req.body !== undefined && typeof req.body === 'string') return Promise.resolve(req.body);
   return new Promise((resolve, reject) => {
     const chunks = []; let n = 0;
-    req.on('data', (c) => { n += c.length; if (n > limit) { reject(Object.assign(new Error('Contenu trop volumineux.'), { status: 413, code: 'too_large' })); req.destroy(); } else chunks.push(c); });
-    req.on('end', () => resolve(Buffer.concat(chunks)));
+    req.on('data', (c) => { n += c.length; if (n > limit) { reject(Object.assign(new Error('Contenu trop volumineux.'), { status: 413 })); req.destroy(); } else chunks.push(c); });
+    req.on('end', () => resolve(Buffer.concat(chunks).toString('utf8')));
     req.on('error', reject);
   });
 }
-async function readJson(req, limit = MAX_JSON) {
-  const b = await readBody(req, limit);
-  try { const j = JSON.parse(b.toString('utf8') || '{}'); if (!j || typeof j !== 'object') throw 0; return j; }
-  catch (e) { throw Object.assign(new Error('Corps JSON invalide.'), { status: 400, code: 'bad_json' }); }
+async function readJson(req) { const t = await readBody(req); try { const j = JSON.parse(t || '{}'); if (j && typeof j === 'object') return j; } catch (e) { /* */ } throw Object.assign(new Error('Corps JSON invalide.'), { status: 400 }); }
+const clientIp = (req) => String(req.headers['x-real-ip'] || String(req.headers['x-forwarded-for'] || '').split(',')[0] || '').trim().slice(0, 60);
+const hostOf = (req) => String(req.headers['x-forwarded-host'] || req.headers.host || '').toLowerCase().split(':')[0];
+
+async function requireUser(req) {
+  const jwt = S.bearer(req); const user = await S.userFromJwt(jwt);
+  if (!user || !user.id) throw Object.assign(new Error('Session expirée : reconnectez-vous.'), { status: 401, code: 'auth' });
+  return { user, jwt };
 }
 
-/* Protection CSRF : requêtes modifiantes → en-tête personnalisé + origine identique */
-function csrfOk(req) {
-  if (req.method === 'GET' || req.method === 'HEAD') return true;
-  if (req.headers['x-221'] !== '1') return false;
-  const o = req.headers.origin;
-  if (o) { try { if (new URL(o).host !== req.headers.host) return false; } catch (e) { return false; } }
-  return true;
+/* ---------------- Rendu public des sites ---------------- */
+function mediaBase() { return env('SUPABASE_URL').replace(/\/$/, '') + '/storage/v1/object/public/site-media/'; }
+async function render(req, res, url) {
+  const host = hostOf(req);
+  const path = (url.searchParams.get('p') || '/').split('?')[0];
+  if (path === '/robots.txt' || path === '/sitemap.xml') return seoFiles(req, res, host, path);
+  res.setHeader('X-Content-Type-Options', 'nosniff');
+  res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
+  // aucune exécution de script dans les sites : la politique de sécurité l'interdit
+  res.setHeader('Content-Security-Policy', "default-src 'none'; img-src https: data:; style-src 'unsafe-inline' https://fonts.googleapis.com; font-src https://fonts.gstatic.com; base-uri 'none'; form-action 'none'; frame-ancestors 'self'");
+  let snap = null;
+  try { snap = await S.rpcAnon('get_published_site', { p_host: host }); } catch (e) { console.error('[render]', host, e.message); res.statusCode = 503; res.setHeader('Content-Type', 'text/html; charset=utf-8'); res.setHeader('Retry-After', '30'); return res.end(R.renderNotFound('')); }
+  res.setHeader('Content-Type', 'text/html; charset=utf-8');
+  if (!snap) { res.statusCode = 404; res.setHeader('Cache-Control', 'public, s-maxage=30'); return res.end(R.renderNotFound('')); }
+  const html = R.renderPage(snap, path, { mediaBase: mediaBase(), baseUrl: 'https://' + host });
+  if (!html) { res.statusCode = 404; res.setHeader('Cache-Control', 'public, s-maxage=30'); return res.end(R.renderNotFound((snap.site && snap.site.name) || '')); }
+  res.statusCode = 200;
+  res.setHeader('Cache-Control', 'public, max-age=0, s-maxage=60, stale-while-revalidate=300');
+  res.setHeader('ETag', '"r' + snap.rev + '-' + Buffer.from(path).toString('hex').slice(0, 40) + '"');
+  return res.end(html);
 }
 
+async function seoFiles(req, res, host, path) {
+  let snap = null; try { snap = await S.rpcAnon('get_published_site', { p_host: host }); } catch (e) { snap = null; }
+  const hidden = !snap || (((snap.site || {}).settings || {}).seo || {}).noindex;
+  res.statusCode = snap ? 200 : 404; res.setHeader('Cache-Control', 'public, s-maxage=300');
+  if (path === '/robots.txt') { res.setHeader('Content-Type', 'text/plain; charset=utf-8'); return res.end(hidden ? 'User-agent: *\nDisallow: /\n' : `User-agent: *\nAllow: /\nSitemap: https://${host}/sitemap.xml\n`); }
+  res.setHeader('Content-Type', 'application/xml; charset=utf-8');
+  const urls = hidden ? [] : (snap.pages || []).map((p) => `  <url><loc>https://${R.esc(host)}${p.path === '/' ? '/' : R.esc(p.path)}</loc></url>`);
+  return res.end('<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n' + urls.join('\n') + '\n</urlset>\n');
+}
+
+/* ---------------- Paiements ---------------- */
+async function checkout(req, res) {
+  const { user } = await requireUser(req);
+  const b = await readJson(req);
+  const purpose = b.purpose === 'theme' ? 'theme' : 'subscription';
+  const pay = await S.rpcService('srv_create_payment', {
+    p_user: user.id, p_workspace: String(b.workspace_id || ''), p_purpose: purpose,
+    p_plan: purpose === 'subscription' ? String(b.plan || '') : null, p_period: purpose === 'subscription' ? (b.period === 'year' ? 'year' : 'month') : null,
+    p_theme: purpose === 'theme' ? String(b.theme_id || '') : null,
+  });
+  const label = purpose === 'subscription' ? `Abonnement 221 Digital — ${pay.plan_id} (${pay.period === 'year' ? 'annuel' : 'mensuel'})` : 'Thème 221 Digital';
+  const r = await PT.requestPayment({
+    apiKey: env('PAYTECH_API_KEY'), apiSecret: env('PAYTECH_API_SECRET'), env: env('PAYTECH_ENV', 'prod'), payment: pay, itemName: label,
+    ipnUrl: SITE() + '/api/payments/ipn', successUrl: SITE() + '/app/#/facturation?paiement=retour', cancelUrl: SITE() + '/app/#/facturation?paiement=annule',
+  });
+  if (!r.ok) return fail(res, 502, r.error + ' Aucun montant n’a été débité.', r.indeterminate ? 'provider_timeout' : 'provider');
+  return send(res, 200, { ok: true, redirect_url: r.redirectUrl, ref: pay.ref_command, amount_xof: pay.amount_xof });
+}
+
+async function ipn(req, res) {
+  const raw = await readBody(req);
+  const p = PT.parseParams(raw, req.headers['content-type']);
+  const v = PT.verifyIpn(p, env('PAYTECH_API_KEY'), env('PAYTECH_API_SECRET'));
+  if (!v.ok) { console.warn('[ipn] refusée :', v.reason); return fail(res, 401, 'Notification refusée.', 'signature'); }
+  const type = String(p.type_event || '').trim();
+  const ref = String(p.ref_command).trim();
+  const eventKey = ref + ':' + type + ':' + String(p.token || '').slice(0, 60);
+  if (type === 'sale_complete') {
+    const bad = PT.checkSale(p, env('PAYTECH_ENV', 'prod'));
+    if (bad) { await S.rpcService('srv_fail_payment', { p_ref: ref, p_event_key: eventKey + ':' + bad, p_payload: PT.publicPayload(p) }); return send(res, 200, { ok: false, error: bad }); }
+    const amount = PT.amountOf(p.final_item_price || p.item_price);
+    const r = await S.rpcService('srv_confirm_payment', { p_ref: ref, p_amount: amount, p_event_key: eventKey, p_method: String(p.payment_method || ''), p_payload: PT.publicPayload(p) });
+    return send(res, 200, r);
+  }
+  if (type === 'sale_canceled') return send(res, 200, await S.rpcService('srv_fail_payment', { p_ref: ref, p_event_key: eventKey, p_payload: PT.publicPayload(p) }));
+  return send(res, 200, { ok: true, ignored: type });
+}
+
+/* ---------------- Domaines ---------------- */
+async function domainCheck(req, res) {
+  const { jwt } = await requireUser(req);
+  const b = await readJson(req);
+  const id = String(b.domain_id || '');
+  if (!/^[0-9a-f-]{36}$/.test(id)) return fail(res, 400, 'Domaine invalide.');
+  // lecture avec le jeton du client : RLS garantit qu'il ne voit que SES domaines
+  const rows = await S.selectUser('domains', 'select=id,hostname,kind,status,verification_token&id=eq.' + id, jwt);
+  const d = rows && rows[0];
+  if (!d || d.kind !== 'custom' || d.status === 'removed') return fail(res, 404, 'Domaine introuvable.');
+  const r = await D.check(d);
+  await S.rpcService('srv_domain_status', { p_domain: d.id, p_status: r.status, p_ssl: r.ssl, p_error: r.error, p_detail: r.detail });
+  return send(res, 200, { ok: true, status: r.status, ssl: r.ssl, error: r.error });
+}
+
+/* ---------------- Accès privé propriétaire ---------------- */
+async function ownerIssue(req, res) {
+  const { user, jwt } = await requireUser(req);
+  const rows = await S.selectUser('platform_admins', 'select=role&user_id=eq.' + user.id, jwt);
+  if (!rows || !rows[0] || rows[0].role !== 'owner') return fail(res, 403, 'Accès réservé au propriétaire.', 'forbidden');
+  const target = env('TERANGARESTO_OWNER_ACCEPT_URL');
+  if (!target || !env('OWNER_SSO_PRIVATE_KEY')) return fail(res, 503, 'Accès TerangaResto non configuré.', 'config');
+  const { token, payload } = SSO.sign({ issuer: '221-digital', audience: 'terangaresto', subject: user.email, ttl: 60, privateKeyPem: env('OWNER_SSO_PRIVATE_KEY') });
+  console.info('[owner-sso] jeton émis vers TerangaResto', payload.jti.slice(0, 8));
+  return send(res, 200, { ok: true, action: target, token, expires_in: 60 });
+}
+
+function htmlPage(res, status, title, text) {
+  res.statusCode = status; res.setHeader('Content-Type', 'text/html; charset=utf-8'); res.setHeader('Cache-Control', 'no-store');
+  res.setHeader('Content-Security-Policy', "default-src 'none'; style-src 'unsafe-inline'"); res.setHeader('Referrer-Policy', 'no-referrer');
+  res.end(`<!DOCTYPE html><html lang="fr"><head><meta charset="utf-8"><meta name="robots" content="noindex"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${R.esc(title)}</title><style>body{font-family:system-ui,sans-serif;display:grid;place-items:center;min-height:100vh;margin:0;color:#0E1628}main{max-width:460px;padding:24px;text-align:center}a{color:#2F6BFF}</style></head><body><main><h1>${R.esc(title)}</h1><p>${R.esc(text)}</p><p><a href="/app/">Aller à la connexion</a></p></main></body></html>`);
+}
+async function ownerAccept(req, res) {
+  if (req.method !== 'POST') return htmlPage(res, 405, 'Accès refusé', 'Méthode non autorisée.');
+  const p = PT.parseParams(await readBody(req, 8192), req.headers['content-type']);
+  const v = SSO.verify(p.token, { expectedIssuer: 'terangaresto', expectedAudience: '221-digital', publicKeyPem: env('TERANGARESTO_SSO_PUBLIC_KEY') });
+  if (!v.ok) { console.warn('[owner-sso] jeton refusé :', v.reason); return htmlPage(res, 401, 'Accès refusé', 'Lien expiré ou invalide. Recommencez depuis l’administration TerangaResto.'); }
+  const fresh = await S.rpcService('srv_consume_owner_token', { p_jti: v.payload.jti, p_issuer: 'terangaresto', p_audience: '221-digital', p_subject: v.payload.sub, p_exp: new Date(v.payload.exp * 1000).toISOString(), p_ip: clientIp(req) });
+  if (fresh !== true) return htmlPage(res, 401, 'Accès refusé', 'Ce lien a déjà été utilisé.');
+  const uid = await S.rpcService('srv_owner_user_by_email', { p_email: v.payload.sub });
+  if (!uid) return htmlPage(res, 403, 'Accès refusé', 'Aucun compte propriétaire 221 Digital ne correspond à cette adresse.');
+  const link = await S.magicLink(v.payload.sub, SITE() + '/app/#/admin');
+  if (!link) return htmlPage(res, 502, 'Accès indisponible', 'Le service de connexion ne répond pas. Réessayez.');
+  res.statusCode = 303; res.setHeader('Location', link); res.setHeader('Cache-Control', 'no-store'); res.setHeader('Referrer-Policy', 'no-referrer');
+  return res.end();
+}
+
+/* ---------------- Aiguillage ---------------- */
 module.exports = async (req, res) => {
   const url = new URL(req.url, 'http://x');
-  /* Sur Vercel, les réécritures envoient /api/<route> vers cette fonction avec ?r=<route> ; en local, on lit le chemin. */
   const rq = url.searchParams.get('r');
   const route = (rq !== null ? rq : url.pathname.replace(/^\/api\/?/, '')).replace(/^\/+|\/+$/g, '');
-  const parts = route.split('/');
   try {
-    if (!csrfOk(req)) return fail(res, 403, 'Requête refusée (protection CSRF).', 'csrf');
-
-    /* ======== PUBLIC ======== */
-    if (route === 'content' && req.method === 'GET') {
-      const { data, rev } = await C.readContent();
-      const etag = '"p' + String(rev).replace(/"/g, '') + '"';
-      res.setHeader('ETag', etag);
-      res.setHeader('Cache-Control', 'public, max-age=0, s-maxage=5, stale-while-revalidate=30');
-      if (req.headers['if-none-match'] === etag) { res.statusCode = 304; return res.end(); }
-      res.setHeader('Content-Type', 'application/json; charset=utf-8'); res.setHeader('X-Content-Type-Options', 'nosniff');
-      return res.end(JSON.stringify({ ok: true, rev: etag, data: C.publicView(data) }));
+    if (route === 'render' && req.method === 'GET') return await render(req, res, url);
+    if (route === 'config' && req.method === 'GET') {
+      return send(res, 200, { ok: true, supabaseUrl: env('SUPABASE_URL'), supabaseKey: env('SUPABASE_PUBLISHABLE_KEY') || env('SUPABASE_ANON_KEY'), rootDomain: '221.digital', mediaBase: mediaBase(), terangarestoAdmin: !!env('TERANGARESTO_OWNER_ACCEPT_URL') }, { 'Cache-Control': 'public, max-age=300' });
     }
-    if (parts[0] === 'media' && parts[1] && req.method === 'GET') {
-      const m = await C.getMedia(parts[1]);
-      if (!m) { res.statusCode = 404; return res.end('Not found'); }
-      const ext = parts[1].split('.').pop(); const type = { webp: 'image/webp', png: 'image/png', jpg: 'image/jpeg', gif: 'image/gif' }[ext];
-      res.statusCode = 200; res.setHeader('Content-Type', type); res.setHeader('X-Content-Type-Options', 'nosniff');
-      res.setHeader('Content-Security-Policy', "default-src 'none'"); res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
-      return res.end(m.buf);
-    }
-    if (route === 'hit' && req.method === 'POST') {
-      const day = new Date().toISOString().slice(0, 10);
-      await updateJSON('stats/hits.json', (d) => { d.days = d.days || {}; d.days[day] = (d.days[day] || 0) + 1; const keys = Object.keys(d.days).sort(); while (keys.length > 120) delete d.days[keys.shift()]; return d; }, { days: {} }, 3).catch(() => {});
-      return send(res, 200, { ok: true });
-    }
-    if (route === 'seo/robots' && req.method === 'GET') {
-      const { data } = await C.readContent(); const seo = (((data || {}).settings || {}).public || {}).seo || {};
-      const body = seo.noindex ? 'User-agent: *\nDisallow: /\n' : ['User-agent: *', 'Allow: /', 'Allow: /api/media/', 'Allow: /favicon.ico', 'Disallow: /gestionnaire', 'Disallow: /api/', seo.robotsExtra || '', 'Sitemap: ' + SITE + '/sitemap.xml'].filter((x) => x !== '').join('\n') + '\n';
-      res.statusCode = 200; res.setHeader('Content-Type', 'text/plain; charset=utf-8'); res.setHeader('Cache-Control', 'public, s-maxage=60'); return res.end(body);
-    }
-    if (route === 'seo/sitemap' && req.method === 'GET') {
-      const { rev } = await C.readContent();
-      const lastmod = new Date().toISOString().slice(0, 10);
-      const urls = ['/', '/#projets', '/#faq', '/#contact'].slice(0, 1);
-      res.statusCode = 200; res.setHeader('Content-Type', 'application/xml; charset=utf-8'); res.setHeader('Cache-Control', 'public, s-maxage=3600');
-      return res.end('<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n' + urls.map((u) => `  <url><loc>${SITE}${u}</loc><lastmod>${lastmod}</lastmod></url>`).join('\n') + '\n</urlset>\n');
-    }
-
-    /* ======== AUTHENTIFICATION ======== */
-    if (route === 'auth/login' && req.method === 'POST') {
-      const b = await readJson(req, 4096);
-      const r = await auth.login(req, res, String(b.code || ''));
-      return r.error ? fail(res, r.status, r.error, r.code) : send(res, 200, r);
-    }
-    const sess = await auth.getSession(req);
-    if (route === 'auth/me' && req.method === 'GET') {
-      const cfg = await auth.getConfig();
-      return send(res, 200, { ok: true, logged: !!sess, role: sess ? sess.role : null, initial: !!(sess && cfg.initial), configured: !!cfg.hash });
-    }
-    if (route === 'auth/logout' && req.method === 'POST') { await auth.logout(req, res); return send(res, 200, { ok: true }); }
-
-    /* ======== ADMIN : session obligatoire ======== */
-    if (parts[0] === 'auth' || parts[0] === 'admin') {
-      if (!sess) return fail(res, 401, 'Session expirée ou absente : reconnectez-vous.', 'auth');
-      const isAdmin = sess.role === 'admin';
-      const needAdmin = () => { if (!isAdmin) { fail(res, 403, 'Accès en lecture seule : cette action est réservée au code principal.', 'forbidden'); return false; } return true; };
-      const who = sess.role + ':' + sess.id;
-
-      if (route === 'auth/sessions' && req.method === 'GET') return send(res, 200, { ok: true, sessions: await auth.listSessions(sess) });
-      if (route === 'auth/history' && req.method === 'GET') { const h = await auth.history(); const cfg = await auth.getConfig(); return send(res, 200, { ok: true, ...h, config: { sessionDays: cfg.sessionDays || 7, maxFails: cfg.maxFails || 5, lockMinutes: cfg.lockMinutes || 15, hasViewer: !!cfg.viewerHash, updatedAt: cfg.updatedAt || null } }); }
-      if (route === 'auth/revoke' && req.method === 'POST') { if (!needAdmin()) return; const b = await readJson(req, 2048); await auth.revokeSession(String(b.id || ''), sess); return send(res, 200, { ok: true, sessions: await auth.listSessions(sess) }); }
-      if (route === 'auth/revoke-others' && req.method === 'POST') { if (!needAdmin()) return; await auth.revokeOthers(sess); return send(res, 200, { ok: true, sessions: await auth.listSessions(sess) }); }
-      if (route === 'auth/logout-all' && req.method === 'POST') { if (!needAdmin()) return; await auth.revokeAll(req, res); return send(res, 200, { ok: true }); }
-      if (route === 'auth/change-code' && req.method === 'POST') {
-        if (!needAdmin()) return;
-        const b = await readJson(req, 4096); const cfg = await auth.getConfig();
-        if (!auth.verifyCode(String(b.oldCode || ''), cfg.hash)) { await new Promise((r) => setTimeout(r, 500)); return fail(res, 401, 'Ancien code incorrect.', 'bad_old'); }
-        if (b.newCode !== b.confirmCode) return fail(res, 400, 'Les deux nouveaux codes ne correspondent pas.', 'mismatch');
-        const p = auth.codeProblem(b.newCode); if (p) return fail(res, 400, p, 'weak');
-        if (b.newCode === b.oldCode) return fail(res, 400, "Le nouveau code doit être différent de l'ancien.", 'same');
-        const newHash = auth.hashCode(b.newCode);
-        const saved = await auth.saveConfig({ hash: newHash });
-        if (!auth.verifyCode(b.newCode, (await auth.getConfig()).hash)) return fail(res, 500, "Le nouveau code n'a pas pu être vérifié après enregistrement.", 'verify');   // vérification réelle
-        await auth.revokeOthers(sess);                                  // toutes les anciennes sessions sont révoquées
-        return send(res, 200, { ok: true, verified: true, updatedAt: saved.updatedAt });
-      }
-      if (route === 'auth/settings' && req.method === 'POST') {
-        if (!needAdmin()) return; const b = await readJson(req, 4096); const patch = {};
-        if (b.sessionDays !== undefined) patch.sessionDays = [1, 7, 30].includes(+b.sessionDays) ? +b.sessionDays : 7;
-        if (b.maxFails !== undefined) patch.maxFails = Math.min(10, Math.max(3, parseInt(b.maxFails, 10) || 5));
-        if (b.lockMinutes !== undefined) patch.lockMinutes = Math.min(120, Math.max(5, parseInt(b.lockMinutes, 10) || 15));
-        if (b.viewerCode !== undefined) {
-          if (b.viewerCode === '') patch.viewerHash = '';
-          else { const p = auth.codeProblem(b.viewerCode); if (p) return fail(res, 400, p, 'weak'); const cfg = await auth.getConfig(); if (auth.verifyCode(b.viewerCode, cfg.hash)) return fail(res, 400, 'Le code lecteur doit différer du code principal.', 'same'); patch.viewerHash = auth.hashCode(b.viewerCode); }
-        }
-        const s = await auth.saveConfig(patch);
-        return send(res, 200, { ok: true, config: { sessionDays: s.sessionDays, maxFails: s.maxFails, lockMinutes: s.lockMinutes, hasViewer: !!s.viewerHash } });
-      }
-
-      /* ----- contenu ----- */
-      if (route === 'admin/content' && req.method === 'GET') { const { data, rev } = await C.readContent(); return send(res, 200, { ok: true, rev, data, role: sess.role }); }
-      if (route === 'admin/content' && req.method === 'PUT') {
-        if (!needAdmin()) return; const b = await readJson(req);
-        const r = await C.writeContent(b.data, b.baseRev, who, String(b.label || '').slice(0, 80));
-        return send(res, 200, { ok: true, ...r });
-      }
-      if (route === 'admin/media' && req.method === 'POST') {
-        if (!needAdmin()) return; const buf = await readBody(req, MAX_IMG);
-        return send(res, 200, { ok: true, ...(await C.saveMedia(buf)) });
-      }
-      if (route === 'admin/media' && req.method === 'GET') {
-        const { data } = await C.readContent(); const refs = C.mediaRefs(data);
-        const list = (await store().list('media/')).map((b) => ({ id: b.pathname.replace('media/', ''), size: b.size, uploadedAt: b.uploadedAt, used: refs.has(b.pathname.replace('media/', '')), url: '/api/media/' + b.pathname.replace('media/', '') }));
-        return send(res, 200, { ok: true, media: list.sort((a, b) => new Date(b.uploadedAt) - new Date(a.uploadedAt)) });
-      }
-      if (route === 'admin/media/delete' && req.method === 'POST') {
-        if (!needAdmin()) return; const b = await readJson(req, 2048); const id = String(b.id || '');
-        if (!/^[a-f0-9]{20}\.\w+$/.test(id)) return fail(res, 400, 'Identifiant invalide.');
-        const { data } = await C.readContent(); if (C.mediaRefs(data).has(id)) return fail(res, 409, "Cette image est encore utilisée sur le site : elle n'a pas été supprimée.", 'in_use');
-        await store().del('media/' + id); return send(res, 200, { ok: true });
-      }
-      if (route === 'admin/versions' && req.method === 'GET') return send(res, 200, { ok: true, versions: await C.listVersions() });
-      if (route === 'admin/versions/restore' && req.method === 'POST') { if (!needAdmin()) return; const b = await readJson(req, 2048); return send(res, 200, { ok: true, ...(await C.restoreVersion(String(b.id || ''), who)) }); }
-      if (route === 'admin/versions/create' && req.method === 'POST') { if (!needAdmin()) return; const b = await readJson(req, 2048); return send(res, 200, { ok: true, ...(await C.createBackup(String(b.label || '').slice(0, 100), who)) }); }
-      if (route === 'admin/versions/delete' && req.method === 'POST') { if (!needAdmin()) return; const b = await readJson(req, 2048); if (!/^v-\d+-[a-f0-9]{6}$/.test(String(b.id))) return fail(res, 400, 'Identifiant invalide.'); await store().del('history/' + b.id + '.json'); return send(res, 200, { ok: true }); }
-      if (route === 'admin/log' && req.method === 'GET') { const l = await getJSON('history/log.json'); return send(res, 200, { ok: true, entries: (l && l.data.entries) || [] }); }
-      if (route === 'admin/stats' && req.method === 'GET') {
-        const h = await getJSON('stats/hits.json'); const c = await C.readContent(); const media = await store().list('media/');
-        return send(res, 200, { ok: true, days: (h && h.data.days) || {}, counts: C.counts(c.data), contentBytes: JSON.stringify(c.data || {}).length, mediaCount: media.length, mediaBytes: media.reduce((a, b) => a + (b.size || 0), 0) });
-      }
-      if (route === 'admin/status' && req.method === 'GET') {
-        const t0 = Date.now(); const c = await C.readContent(); const ms = Date.now() - t0; const log = await getJSON('history/log.json');
-        const e = process.env;
-        return send(res, 200, { ok: true, storage: store().kind, storageMs: ms, rev: c.rev, hasContent: !!c.data, lastSave: log && log.data.entries && log.data.entries[0] || null, now: Date.now(),
-          deploy: { env: e.VERCEL_ENV || 'local', id: e.VERCEL_DEPLOYMENT_ID || '', url: e.VERCEL_URL || '', region: e.VERCEL_REGION || '', sha: e.VERCEL_GIT_COMMIT_SHA || '', ref: e.VERCEL_GIT_COMMIT_REF || '', message: e.VERCEL_GIT_COMMIT_MESSAGE || '', repo: (e.VERCEL_GIT_REPO_OWNER && e.VERCEL_GIT_REPO_SLUG) ? e.VERCEL_GIT_REPO_OWNER + '/' + e.VERCEL_GIT_REPO_SLUG : '' } });
-      }
-      if (route === 'admin/github' && req.method === 'GET') {
-        const e = process.env; const repo = (e.VERCEL_GIT_REPO_OWNER && e.VERCEL_GIT_REPO_SLUG) ? e.VERCEL_GIT_REPO_OWNER + '/' + e.VERCEL_GIT_REPO_SLUG : 'pape2000/221-DIGITAL';
-        try {
-          const ctl = new AbortController(); const to = setTimeout(() => ctl.abort(), 4000);
-          const r = await fetch('https://api.github.com/repos/' + repo + '/commits/main', { headers: { 'User-Agent': '221-digital', Accept: 'application/vnd.github+json' }, signal: ctl.signal }); clearTimeout(to);
-          if (!r.ok) return send(res, 200, { ok: true, reachable: false, repo, status: r.status, note: r.status === 404 ? 'Dépôt privé : vérification publique impossible.' : 'GitHub a répondu ' + r.status });
-          const j = await r.json(); return send(res, 200, { ok: true, reachable: true, repo, sha: j.sha, message: (j.commit && j.commit.message || '').split('\n')[0], date: j.commit && j.commit.committer && j.commit.committer.date, url: j.html_url });
-        } catch (err) { return send(res, 200, { ok: true, reachable: false, repo, note: 'GitHub injoignable depuis le serveur.' }); }
-      }
-      if (route === 'admin/selftest' && req.method === 'POST') {
-        if (!needAdmin()) return; const id = 'selftest/' + crypto.randomBytes(6).toString('hex'); const payload = Buffer.from('221-' + Date.now());
-        const t0 = Date.now(); const w1 = await store().put(id, payload, { contentType: 'text/plain' }); const back = await store().get(id);
-        /* écritures successives avec contrôle de version (c'est ce que fait l'enregistrement du gestionnaire) */
-        let seq = !!back && back.etag === w1.etag, stale = false; let tag = back && back.etag;
-        for (let i = 0; i < 3 && seq; i++) { const w = await store().put(id, Buffer.from('221-v' + i + Date.now()), { ifMatch: tag, contentType: 'text/plain' }); const g = await store().get(id); seq = !!g && g.etag === w.etag; tag = g && g.etag; }
-        try { await store().put(id, Buffer.from('x'), { ifMatch: '"vieux"', contentType: 'text/plain' }); } catch (e) { stale = e.code === 'conflict'; }
-        await store().del(id);
-        return send(res, 200, { ok: true, written: true, readBack: !!back && back.buf.equals(payload), sequentialWrites: seq, staleRefused: stale, ms: Date.now() - t0 });
-      }
-    }
+    if (route === 'payments/checkout' && req.method === 'POST') return await checkout(req, res);
+    if (route === 'payments/ipn' && req.method === 'POST') return await ipn(req, res);
+    if (route === 'domains/check' && req.method === 'POST') return await domainCheck(req, res);
+    if (route === 'owner-sso/issue' && req.method === 'POST') return await ownerIssue(req, res);
+    if (route === 'owner-sso/accept') return await ownerAccept(req, res);
+    // ancien gestionnaire mono-site (contenu Blob existant) : conservé tant que ce contenu n'est pas exporté
+    if (/^(content|hit|media\/[^/]+|auth\/.+|admin\/.+)$/.test(route)) return require('./_legacy')(req, res);
+    if (route.startsWith('legacy/')) { req.url = '/api/' + route.slice(7) + (url.search ? url.search.replace(/([?&])r=[^&]*&?/, '$1') : ''); return require('./_legacy')(req, res); }
     return fail(res, 404, 'Route inconnue.', 'not_found');
   } catch (e) {
-    console.error('[api]', route, e && e.message);
-    const status = e.status || (e.code === 'busy' ? 503 : 500);
-    return fail(res, status, status === 500 ? 'Erreur serveur : ' + (e.message || 'inconnue') : e.message, e.code);
+    const status = e.status || 500;
+    if (status >= 500) console.error('[api]', route, e.message);
+    return fail(res, status, status >= 500 && !e.code ? 'Erreur serveur. Réessayez dans un instant.' : e.message, e.code || '');
   }
 };
+module.exports._internals = { hostOf, ROOT_HOSTS };
