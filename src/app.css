@@ -212,6 +212,7 @@ select.input{cursor:pointer}input[type=color]{width:42px;height:38px;border:1px 
 .ed-preview{overflow:auto;display:flex;justify-content:center;padding:18px}.frame-wrap{height:100%;max-width:100%;transition:width .25s;background:#fff;box-shadow:0 14px 44px rgba(17,24,39,.16);border-radius:12px;overflow:hidden}.frame-wrap iframe{width:100%;height:100%;border:0;display:block}
 
 /* ---------- responsive ---------- */
+@media(max-width:1440px){.identity-pill{display:none}}
 @media(max-width:1180px){.stats-row,.tile-grid{grid-template-columns:repeat(2,minmax(0,1fr))}.tile-grid.three{grid-template-columns:repeat(3,minmax(0,1fr))}.shell{grid-template-columns:240px minmax(0,1fr)}.nav-item{font-size:12px}}
 @media(max-width:900px){
   .shell{grid-template-columns:minmax(0,1fr)}
