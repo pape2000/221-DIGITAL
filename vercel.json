@@ -181,5 +181,7 @@
       "path": "/api/cron/daily",
       "schedule": "17 5 * * *"
     }
-  ]
+  ],
+  "outputDirectory": ".",
+  "framework": null
 }
