@@ -63,7 +63,10 @@ export function exportCsv(name, columns, rows) {
 /* Confirmation renforcée pour les modifications sensibles */
 export function confirmTyped(message) { const v = prompt(message + '\n\nTapez CONFIRMER pour valider.'); return v === 'CONFIRMER'; }
 
+/* Carte indicateur de l'administration (barre de couleur en haut, libellé, valeur, précision) */
+const TONES = { green: 'success', amber: 'warning', red: 'danger', blue: 'blue', teal: 'teal', violet: 'violet', slate: 'neutral' };
 export function Kpi({ label, value, sub, href, tone, children }) {
-  const body = <><span>{label}</span><strong className={tone ? 'tone-' + tone : ''}>{value}</strong>{sub && <small>{sub}</small>}{children}</>;
-  return href ? <a className="stat-card link-card" href={href}>{body}</a> : <div className="stat-card">{body}</div>;
+  const body = <><span className="k-label">{label}</span><strong className={'k-value' + (tone === 'red' || tone === 'amber' ? ' tone-' + tone : '')}>{value}</strong>{sub && <small className="k-hint">{sub}</small>}{children}</>;
+  const t = TONES[tone] || 'blue';
+  return href ? <a className="stat-card link-card" data-tone={t} href={href}>{body}</a> : <div className="stat-card" data-tone={t}>{body}</div>;
 }

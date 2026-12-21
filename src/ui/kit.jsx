@@ -1,5 +1,6 @@
 import { useEffect, useState, useCallback, createContext, useContext } from 'react';
 import { errText } from '../lib/sb';
+import { X } from 'lucide-react';
 
 /* Petits composants partagés */
 export const Btn = ({ kind = 'primary', busy, children, ...p }) => <button className={'btn btn-' + kind} disabled={busy || p.disabled} {...p}>{busy ? <span className="spin" /> : null}{children}</button>;
@@ -13,7 +14,7 @@ export const Badge = ({ tone = 'grey', children }) => <span className={'badge ba
 export const Loading = ({ label }) => <div className="loading"><span className="spin" /> {label || 'Chargement…'}</div>;
 export function Modal({ title, onClose, children, wide }) {
   useEffect(() => { const k = (e) => e.key === 'Escape' && onClose(); addEventListener('keydown', k); return () => removeEventListener('keydown', k); }, [onClose]);
-  return <div className="modal-bg" onMouseDown={(e) => e.target === e.currentTarget && onClose()}><div className={'modal' + (wide ? ' wide' : '')} role="dialog" aria-modal="true"><header className="modal-head"><h2>{title}</h2><button className="icon-btn" onClick={onClose} aria-label="Fermer">✕</button></header><div className="modal-body">{children}</div></div></div>;
+  return <div className="modal-bg" onMouseDown={(e) => e.target === e.currentTarget && onClose()}><div className={'modal' + (wide ? ' wide' : '')} role="dialog" aria-modal="true"><header className="modal-head"><h2>{title}</h2><button className="icon-btn" onClick={onClose} aria-label="Fermer"><X size={18} /></button></header><div className="modal-body">{children}</div></div></div>;
 }
 
 const ToastCtx = createContext(() => {});

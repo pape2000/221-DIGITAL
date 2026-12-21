@@ -1,7 +1,9 @@
 import { useState } from 'react';
 import { useApp } from '../lib/app';
-import { sb, api, CONFIG } from '../lib/sb';
-import { useAction, useLoad } from '../ui/kit';
+import { sb, api } from '../lib/sb';
+import { useLoad } from '../ui/kit';
+import { Shell } from '../ui/shell';
+import { LayoutGrid, LineChart, AppWindow, BadgeCheck, CreditCard, Globe, Inbox, Bell, CalendarClock, Send, TrendingUp, ShieldCheck, Palette, Blocks, Gauge, SlidersHorizontal, HeartPulse, Tags, ScrollText, RefreshCw } from 'lucide-react';
 import { q } from '../lib/sb';
 import { Overview, Stats, Reports, ControlCenter } from './Pilotage';
 import { SitesAdmin, ClientDetail, SubscriptionsAdmin, PaymentsAdmin, DomainsAdmin, ChannelsAdmin } from './Clients';
@@ -12,11 +14,25 @@ import { Health, Security, Settings, Logs } from './Plateforme';
 /* Administration propriétaire de 221 Digital — séparée de l'espace client.
    Chaque écran lit des données réelles ; chaque action est revérifiée côté serveur (rôle plateforme). */
 const MENU = [
-  ['Pilotage', [['', 'Vue d’ensemble'], ['controle', 'Centre de contrôle'], ['statistiques', 'Statistiques et fréquentation'], ['rapports', 'Rapports']]],
-  ['Clients', [['sites', 'Sites et clients'], ['abonnements', 'Abonnements'], ['paiements', 'Paiements et revenus'], ['domaines', 'Domaines'], ['canaux', 'Canaux de contact']]],
-  ['Communication', [['notifications', 'Notifications'], ['rappels', 'Rappels d’abonnement'], ['mail', 'Mail collectif']]],
-  ['Produit', [['themes', 'Laboratoire de thèmes'], ['sections', 'Laboratoire de sections'], ['formules', 'Formules']]],
-  ['Plateforme', [['sante', 'Santé du système'], ['securite', 'Sécurité'], ['parametres', 'Paramètres avancés'], ['journaux', 'Journaux']]],
+  ['', 'Vue d’ensemble', LayoutGrid, 'Indicateurs réels de la plateforme : clients, sites, abonnements et revenus.'],
+  ['statistiques', 'Statistiques et fréquentation', LineChart, 'Fréquentation des sites et activité par période, avec comparaison.'],
+  ['sites', 'Sites et clients', AppWindow, 'Espaces clients, sites, formules, échéances et dernières activités.'],
+  ['abonnements', 'Abonnements', BadgeCheck, 'Formules souscrites, statuts, échéances et renouvellements.'],
+  ['paiements', 'Paiements', CreditCard, 'Revenus de 221 Digital, confirmés par le serveur uniquement.'],
+  ['domaines', 'Domaines personnalisés', Globe, 'Sous-domaines et domaines des clients : vérification, registre et expiration.'],
+  ['canaux', 'Canaux de contact', Inbox, 'Moyens de contact configurés par les clients sur leurs sites.'],
+  ['notifications', 'Notifications', Bell, 'Alertes et événements importants de la plateforme.'],
+  ['rappels', 'Rappels d’abonnement', CalendarClock, 'Rappels d’échéance planifiés, envoyés et preuves de distribution.'],
+  ['mail', 'Mail collectif', Send, 'Messages groupés : segments, aperçu, file d’envoi et historique.'],
+  ['rapports', 'Rapports et statistiques', TrendingUp, 'Synthèses par période et exports.'],
+  ['securite', 'Sécurité et accès', ShieldCheck, 'Rôles d’administration, intégrations et événements de sécurité.'],
+  ['themes', 'Laboratoire de thèmes', Palette, 'Créer, tester, publier et versionner les thèmes du catalogue.'],
+  ['sections', 'Sections', Blocks, 'Bibliothèque de sections visuelles ou en code contrôlé, isolé.'],
+  ['controle', 'Centre de contrôle', Gauge, 'Indicateurs stratégiques et techniques, chacun avec sa source.'],
+  ['parametres', 'Paramètres avancés', SlidersHorizontal, 'Réglages de la plateforme, protégés et journalisés.'],
+  ['sante', 'Santé du système', HeartPulse, 'État des services et note globale calculée sur des contrôles documentés.'],
+  ['formules', 'Formules', Tags, 'Prix, limites et options de chaque formule.'],
+  ['journaux', 'Journaux d’audit', ScrollText, 'Historique des actions sensibles et des connexions.'],
 ];
 
 /* Accès privé vers l'administration TerangaResto : jeton à usage unique (60 s) remis par POST */
@@ -28,7 +44,7 @@ export async function openTerangaResto() {
 }
 
 export function AdminApp({ route }) {
-  const app = useApp(); const sec = route.parts[1] || ''; const [busy, run] = useAction(); const [menu, setMenu] = useState(false);
+  const app = useApp(); const sec = route.parts[1] || ''; const [key, setKey] = useState(0);
   const owner = app.platformRole === 'owner';
   const unread = useLoad(() => q(sb.from('admin_notifications').select('id').eq('status', 'new')), [sec]);
   let page;
@@ -56,16 +72,19 @@ export function AdminApp({ route }) {
     default: page = <div className="alert alert-error">Page inconnue.</div>;
   }
   const n = unread.data ? unread.data.length : 0;
-  return <div className={'shell admin' + (menu ? ' nav-open' : '')}>
-    <aside className="side">
-      <a className="logo" href="#/admin">221<span>Admin</span></a>
-      <nav onClick={() => setMenu(false)}>{MENU.map(([g, items]) => <div key={g} className="nav-group"><span className="nav-title">{g}</span>{items.map(([k, l]) => <a key={k} href={'#/admin' + (k ? '/' + k : '')} className={sec === k || (k === 'sites' && sec === 'clients') ? 'on' : ''}>{l}{k === 'notifications' && n > 0 && <b className="count">{n}</b>}</a>)}</div>)}</nav>
-      <div className="side-foot">
-        {owner && <details className="private-access"><summary>Accès privé ▾</summary>{CONFIG.terangarestoAdmin ? <button className="link" disabled={busy} onClick={() => run(openTerangaResto)}>Administration TerangaResto</button> : <small>Accès TerangaResto non configuré dans cet environnement.</small>}</details>}
-        <a className="link" href="#/">← Mon espace client</a><span className="who">{app.user.email} · {{ owner: 'propriétaire', admin: 'administrateur', support: 'support' }[app.platformRole]}</span>
-      </div>
-    </aside>
-    <div className="main"><header className="top"><button className="icon-btn burger" onClick={() => setMenu(!menu)} aria-label="Menu">☰</button><div className="grow" /><a className="btn btn-ghost sm" href="#/admin/notifications">Notifications{n ? ' (' + n + ')' : ''}</a><button className="btn btn-ghost sm" onClick={() => sb.auth.signOut()}>Se déconnecter</button></header>
-      <main className="content wide">{page}</main></div>
-  </div>;
+  const cur = sec === 'clients' ? null : MENU.find((m) => m[0] === sec);
+  const head = sec === 'clients' ? { kicker: 'CONSOLE DE SUPERVISION', title: 'Fiche client', sub: 'Détail, historique et actions sur ce client.' }
+    : { kicker: 'CONSOLE DE SUPERVISION', title: cur ? cur[1] : 'Page inconnue', sub: cur ? cur[3] : '' };
+  const nav = MENU.map(([k, label, icon]) => ({ key: k || 'home', href: '#/admin' + (k ? '/' + k : ''), label, icon, on: sec === k || (k === 'sites' && sec === 'clients'), count: k === 'notifications' ? n : 0 }));
+  return <Shell variant="admin" sub="Administration privée" home="#/admin" nav={nav} head={head}
+    tools={<>
+      <span className="identity-pill" title={app.user.email}>Session {{ owner: 'propriétaire', admin: 'administrateur', support: 'support' }[app.platformRole]} vérifiée</span>
+      <button className="btn btn-light" onClick={() => { setKey((k) => k + 1); unread.reload(); }}><RefreshCw size={14} strokeWidth={2.2} />Actualiser</button>
+      <a className="btn btn-light icon-only" href="#/admin/notifications" aria-label={'Notifications' + (n ? ' : ' + n + ' non lue(s)' : '')}><Bell size={16} />{n > 0 && <b className="dot-count">{n > 9 ? '9+' : n}</b>}</a>
+      <a className="btn btn-light" href="#/">Espace client</a>
+      <button className="btn btn-dark" onClick={() => sb.auth.signOut()}>Déconnexion</button>
+    </>}
+    foot={<span className="foot-line"><i className="dot-ok" />Accès privé · contrôle serveur</span>}>
+    <div key={sec + ':' + key} className="page-anim">{page}</div>
+  </Shell>;
 }
