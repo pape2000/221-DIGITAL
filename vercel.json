@@ -86,6 +86,36 @@
       "destination": "/www/index.html"
     },
     {
+      "source": "/",
+      "has": [
+        {
+          "type": "host",
+          "value": "test.221.digital"
+        }
+      ],
+      "destination": "/www/index.html"
+    },
+    {
+      "source": "/",
+      "has": [
+        {
+          "type": "host",
+          "value": "client-test.221.digital"
+        }
+      ],
+      "destination": "/app/index.html"
+    },
+    {
+      "source": "/",
+      "has": [
+        {
+          "type": "host",
+          "value": "admin-test.221.digital"
+        }
+      ],
+      "destination": "/app/index.html"
+    },
+    {
       "source": "/app",
       "destination": "/app/index.html"
     },
@@ -107,6 +137,18 @@
         {
           "type": "host",
           "value": "(.*)\\.vercel\\.app"
+        },
+        {
+          "type": "host",
+          "value": "test.221.digital"
+        },
+        {
+          "type": "host",
+          "value": "client-test.221.digital"
+        },
+        {
+          "type": "host",
+          "value": "admin-test.221.digital"
         }
       ],
       "destination": "/api/index?r=render&p=/:path*"
@@ -166,6 +208,36 @@
         {
           "key": "X-Robots-Tag",
           "value": "noindex"
+        }
+      ]
+    },
+    {
+      "source": "/(.*)",
+      "has": [
+        {
+          "type": "host",
+          "value": "(test|client-test|admin-test)\\.221\\.digital"
+        }
+      ],
+      "headers": [
+        {
+          "key": "X-Robots-Tag",
+          "value": "noindex, nofollow"
+        }
+      ]
+    },
+    {
+      "source": "/(.*)",
+      "has": [
+        {
+          "type": "host",
+          "value": "(.*)\\.vercel\\.app"
+        }
+      ],
+      "headers": [
+        {
+          "key": "X-Robots-Tag",
+          "value": "noindex, nofollow"
         }
       ]
     }

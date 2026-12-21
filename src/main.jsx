@@ -14,6 +14,9 @@ import { BillingPage } from './pages/Billing';
 import { AccountPage } from './pages/Account';
 import { AdminApp } from './admin/Admin';
 
+// Environnement de test : l'adresse d'administration ouvre directement l'administration (l'accès reste soumis à la connexion et au rôle propriétaire vérifié côté serveur).
+if (/^admin(-test)?\./.test(location.hostname) && !location.hash) history.replaceState(null, '', location.pathname + '#/admin');
+
 
 function Shell({ app, children, route }) {
   const [open, setOpen] = useState(false);
