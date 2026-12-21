@@ -3,15 +3,19 @@
   "private": true,
   "version": "2.0.0",
   "description": "221 Digital — plateforme SaaS de création de sites",
-  "engines": { "node": "24.x" },
+  "engines": {
+    "node": "24.x"
+  },
   "scripts": {
     "build": "node scripts/build.js",
-    "test": "node --test tests/server.test.js",
+    "test": "node --test tests/server.test.js && node --experimental-strip-types --no-warnings --test tests/interop.test.mjs",
     "test:db": "python3 -I supabase/tests/test_db.py",
+    "test:admin": "python3 -I supabase/tests/test_admin.py",
     "themes:seed": "node themes/build-seed.js"
   },
   "dependencies": {
-    "@vercel/blob": "2.9.0"
+    "@vercel/blob": "2.9.0",
+    "postgres": "^3.4.5"
   },
   "devDependencies": {
     "@supabase/supabase-js": "2.57.4",

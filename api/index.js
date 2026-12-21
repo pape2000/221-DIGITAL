@@ -14,6 +14,9 @@ const PT = require('../lib/paytech');
 const SSO = require('../lib/owner-sso');
 const D = require('../lib/domains');
 const R = require('../lib/render');
+const M = require('../lib/mail');
+const H = require('../lib/health');
+const crypto = require('crypto');
 
 const ROOT_HOSTS = new Set(['221.digital', 'www.221.digital']);
 const env = (k, d) => process.env[k] || d || '';
@@ -51,7 +54,10 @@ async function requireUser(req) {
 /* ---------------- Rendu public des sites ---------------- */
 function mediaBase() { return env('SUPABASE_URL').replace(/\/$/, '') + '/storage/v1/object/public/site-media/'; }
 async function render(req, res, url) {
-  const host = hostOf(req);
+  // /s/<sous-domaine>/… : adresse de prévisualisation d'un site publié (environnement de test, liens partageables)
+  const viaPath = /^[a-z0-9-]{3,42}$/.test(url.searchParams.get('site') || '') ? url.searchParams.get('site') : null;
+  const host = viaPath ? viaPath + '.221.digital' : hostOf(req);
+  const prefix = viaPath ? '/s/' + viaPath : '';
   const path = (url.searchParams.get('p') || '/').split('?')[0];
   if (path === '/robots.txt' || path === '/sitemap.xml') return seoFiles(req, res, host, path);
   res.setHeader('X-Content-Type-Options', 'nosniff');
@@ -62,7 +68,8 @@ async function render(req, res, url) {
   try { snap = await S.rpcAnon('get_published_site', { p_host: host }); } catch (e) { console.error('[render]', host, e.message); res.statusCode = 503; res.setHeader('Content-Type', 'text/html; charset=utf-8'); res.setHeader('Retry-After', '30'); return res.end(R.renderNotFound('')); }
   res.setHeader('Content-Type', 'text/html; charset=utf-8');
   if (!snap) { res.statusCode = 404; res.setHeader('Cache-Control', 'public, s-maxage=30'); return res.end(R.renderNotFound('')); }
-  const html = R.renderPage(snap, path, { mediaBase: mediaBase(), baseUrl: 'https://' + host });
+  const html = R.renderPage(snap, path, { mediaBase: mediaBase(), baseUrl: viaPath ? '' : 'https://' + host, track: true, trackHost: viaPath ? host : '',
+    link: (u) => (prefix && u.startsWith('/') ? prefix + (u === '/' ? '/' : u) : u) });
   if (!html) { res.statusCode = 404; res.setHeader('Cache-Control', 'public, s-maxage=30'); return res.end(R.renderNotFound((snap.site && snap.site.name) || '')); }
   res.statusCode = 200;
   res.setHeader('Cache-Control', 'public, max-age=0, s-maxage=60, stale-while-revalidate=300');
@@ -78,6 +85,84 @@ async function seoFiles(req, res, host, path) {
   res.setHeader('Content-Type', 'application/xml; charset=utf-8');
   const urls = hidden ? [] : (snap.pages || []).map((p) => `  <url><loc>https://${R.esc(host)}${p.path === '/' ? '/' : R.esc(p.path)}</loc></url>`);
   return res.end('<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n' + urls.join('\n') + '\n</urlset>\n');
+}
+
+/* ---------------- Fréquentation : pixel sans cookie ---------------- */
+const PIXEL = Buffer.from('R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7', 'base64');
+const BOT = /bot|crawl|spider|slurp|preview|facebookexternalhit|whatsapp|monitor|lighthouse|headless/i;
+function deviceOf(ua) { return /ipad|tablet/i.test(ua) ? 'tablet' : /mobile|android|iphone/i.test(ua) ? 'mobile' : 'desktop'; }
+async function track(req, res, url) {
+  res.statusCode = 200; res.setHeader('Content-Type', 'image/gif'); res.setHeader('Cache-Control', 'no-store, max-age=0');
+  const ua = String(req.headers['user-agent'] || '');
+  const host = String(url.searchParams.get('h') || hostOf(req)).toLowerCase();
+  if (!BOT.test(ua) && req.headers['sec-purpose'] !== 'prefetch') {
+    // empreinte non réversible, renouvelée chaque mois : visiteurs uniques mesurables dans un mois civil
+    const month = new Date().toISOString().slice(0, 7);
+    const visitor = crypto.createHmac('sha256', env('TRACK_SALT_SECRET', env('SUPABASE_SECRET_KEY', 'local'))).update(month + '|' + clientIp(req) + '|' + ua).digest('hex').slice(0, 32);
+    const ref = (() => { try { const r = new URL(String(req.headers.referer || '')); return r.hostname === host ? null : r.hostname; } catch (e) { return null; } })();
+    await S.rpcService('srv_track', { p_host: host, p_path: String(url.searchParams.get('p') || '/').slice(0, 300), p_visitor: visitor, p_ref: ref, p_device: deviceOf(ua) }).catch((e) => console.warn('[track]', e.message));
+  }
+  return res.end(PIXEL);
+}
+
+/* ---------------- Administration : actions serveur ---------------- */
+async function requireAdmin(req, min) {
+  const { user, jwt } = await requireUser(req);
+  const rows = await S.selectUser('platform_admins', 'select=role&user_id=eq.' + user.id, jwt);
+  const rank = { support: 1, admin: 2, owner: 3 };
+  if (!rows || !rows[0] || rank[rows[0].role] < rank[min || 'support']) throw Object.assign(new Error('Accès réservé à l’administration.'), { status: 403, code: 'forbidden' });
+  return { user, jwt, role: rows[0].role };
+}
+async function runHealth() {
+  const results = await H.runAll();
+  const run = crypto.randomUUID();
+  for (const [k] of H.CHECKS) { const r = results[k] || { status: 'skipped', detail: '' }; await S.rpcService('srv_health_record', { p_run: run, p_component: k, p_status: r.status, p_latency: r.latency == null ? null : Math.round(r.latency), p_detail: r.detail || '' }); }
+  return { run, results, ...H.score(results), checks: H.CHECKS.map(([k, w, d]) => ({ key: k, weight: w, description: d })) };
+}
+async function processCampaigns(limit) {
+  if (!M.configured()) return { processed: 0, notConfigured: true };
+  const batch = await S.rpcService('srv_claim_campaign_batch', { p_limit: limit });
+  let ok = 0, ko = 0;
+  for (const m of batch || []) {
+    const r = await M.send({ to: m.email, subject: m.subject, text: m.body, idempotencyKey: 'camp-' + m.id });
+    await S.rpcService('srv_campaign_result', { p_id: m.id, p_ok: r.ok, p_provider_id: r.id || null, p_error: r.error || null });
+    r.ok ? ok++ : ko++;
+    await new Promise((x) => setTimeout(x, 120));   // limitation de débit (~8 envois / s)
+  }
+  return { processed: (batch || []).length, sent: ok, failed: ko };
+}
+async function processReminders(limit) {
+  if (!M.configured()) return { processed: 0, notConfigured: true };
+  const rows = await S.rpcService('srv_claim_reminders', { p_limit: limit });
+  let ok = 0;
+  for (const r of rows || []) {
+    const when = new Date(r.period_end).toLocaleDateString('fr-FR');
+    const subject = r.stage === 'j+1' ? 'Votre abonnement 221 Digital est arrivé à échéance' : 'Votre abonnement 221 Digital arrive à échéance';
+    const text = `Bonjour ${r.full_name || ''},\n\nVotre formule ${r.plan_name} ${r.stage === 'j+1' ? 'est arrivée à échéance le' : 'arrive à échéance le'} ${when}.\n\nRenouvelez depuis votre espace pour garder vos sites en ligne : ${SITE()}/app/#/facturation`;
+    const s = await M.send({ to: r.email, subject, text, idempotencyKey: 'rem-' + r.id });
+    await S.rpcService('srv_reminder_result', { p_id: r.id, p_ok: s.ok, p_provider_id: s.id || null, p_error: s.error || null });
+    if (s.ok) ok++;
+  }
+  return { processed: (rows || []).length, sent: ok };
+}
+async function cronDaily(req, res) {
+  const secret = env('CRON_SECRET');
+  if (!secret || String(req.headers.authorization || '') !== 'Bearer ' + secret) return fail(res, 401, 'Non autorisé.');
+  const out = {};
+  for (const [k, fn] of [['expire', () => S.rpcService('srv_expire_subscriptions', {})], ['plan_reminders', () => S.rpcService('srv_plan_reminders', {})],
+    ['send_reminders', () => processReminders(50)], ['campaigns', () => processCampaigns(40)], ['health', async () => { const h = await runHealth(); return { score: h.score, executed: h.executed }; }]]) {
+    try { out[k] = await fn(); } catch (e) { out[k] = { error: e.message }; }
+  }
+  const ok = !Object.values(out).some((v) => v && v.error);
+  await S.rpcService('srv_cron_record', { p_job: 'daily', p_ok: ok, p_detail: out }).catch(() => {});
+  return send(res, ok ? 200 : 500, { ok, ...out });
+}
+function configStatus() {
+  const has = (k) => !!env(k);
+  return { supabase: has('SUPABASE_URL') && S.hasServerAccess(), auth_admin: S.hasAuthAdmin(), paytech: has('PAYTECH_API_KEY') && has('PAYTECH_API_SECRET'), paytech_env: env('PAYTECH_ENV', 'non défini'),
+    emails: M.configured(), email_webhook: has('RESEND_WEBHOOK_SECRET'), vercel_domains: has('VERCEL_API_TOKEN') && has('VERCEL_PROJECT_ID_221'), cron: has('CRON_SECRET'),
+    owner_sso: has('OWNER_SSO_PRIVATE_KEY') && has('TERANGARESTO_SSO_PUBLIC_KEY') && has('TERANGARESTO_OWNER_ACCEPT_URL'), track_salt: has('TRACK_SALT_SECRET'),
+    environment: env('APP_ENV', env('VERCEL_ENV', 'local')), region: env('VERCEL_REGION', 'locale') };
 }
 
 /* ---------------- Paiements ---------------- */
@@ -129,6 +214,8 @@ async function domainCheck(req, res) {
   const d = rows && rows[0];
   if (!d || d.kind !== 'custom' || d.status === 'removed') return fail(res, 404, 'Domaine introuvable.');
   const r = await D.check(d);
+  const reg = await D.registry(d.hostname).catch(() => null);
+  if (reg) await S.rpcService('srv_domain_registry', { p_domain: d.id, p_registrar: reg.registrar, p_registered: reg.registered, p_expires: reg.expires });
   await S.rpcService('srv_domain_status', { p_domain: d.id, p_status: r.status, p_ssl: r.ssl, p_error: r.error, p_detail: r.detail });
   return send(res, 200, { ok: true, status: r.status, ssl: r.ssl, error: r.error });
 }
@@ -175,6 +262,30 @@ module.exports = async (req, res) => {
     if (route === 'config' && req.method === 'GET') {
       return send(res, 200, { ok: true, supabaseUrl: env('SUPABASE_URL'), supabaseKey: env('SUPABASE_PUBLISHABLE_KEY') || env('SUPABASE_ANON_KEY'), rootDomain: '221.digital', mediaBase: mediaBase(), terangarestoAdmin: !!env('TERANGARESTO_OWNER_ACCEPT_URL') }, { 'Cache-Control': 'public, max-age=300' });
     }
+    if (route === 't' && req.method === 'GET') return await track(req, res, url);
+    if (route === 'admin/setup' && req.method === 'POST') {
+      // installation d'un environnement vide : protégée par un jeton dédié (comparaison à temps constant)
+      const tok = String(req.headers['x-setup-token'] || ''), exp = env('SETUP_TOKEN');
+      if (!exp || tok.length !== exp.length || !crypto.timingSafeEqual(Buffer.from(tok), Buffer.from(exp))) return fail(res, 403, 'Refusé.');
+      return send(res, 200, { ok: true, steps: await require('../lib/setup').run(process.env) });
+    }
+    if (route === 'cron/daily' && req.method === 'GET') return await cronDaily(req, res);
+    if (route === 'admin/health/run' && req.method === 'POST') { await requireAdmin(req, 'support'); return send(res, 200, { ok: true, ...(await runHealth()) }); }
+    if (route === 'admin/config-status' && req.method === 'GET') { await requireAdmin(req, 'support'); return send(res, 200, { ok: true, status: configStatus() }); }
+    if (route === 'admin/mail/process' && req.method === 'POST') { await requireAdmin(req, 'admin'); return send(res, 200, { ok: true, ...(await processCampaigns(20)) }); }
+    if (route === 'admin/mail/test' && req.method === 'POST') {
+      const { user } = await requireAdmin(req, 'admin'); const b = await readJson(req);
+      const r = await M.send({ to: user.email, subject: '[TEST] ' + String(b.subject || '').slice(0, 180), text: String(b.body || '').slice(0, 20000) });
+      if (!r.ok) return fail(res, r.notConfigured ? 503 : 502, r.error, r.notConfigured ? 'config' : 'provider');
+      return send(res, 200, { ok: true, to: user.email });
+    }
+    if (route === 'webhooks/resend' && req.method === 'POST') {
+      const raw = await readBody(req, 262144);
+      if (!M.verifyWebhook(req.headers, raw, env('RESEND_WEBHOOK_SECRET'))) return fail(res, 401, 'Signature invalide.');
+      const ev = JSON.parse(raw); const map = { 'email.delivered': 'delivered', 'email.bounced': 'bounced' };
+      if (map[ev.type] && ev.data && ev.data.email_id) await S.rpcService('srv_email_event', { p_provider_id: ev.data.email_id, p_event: map[ev.type] });
+      return send(res, 200, { ok: true });
+    }
     if (route === 'payments/checkout' && req.method === 'POST') return await checkout(req, res);
     if (route === 'payments/ipn' && req.method === 'POST') return await ipn(req, res);
     if (route === 'domains/check' && req.method === 'POST') return await domainCheck(req, res);
@@ -190,4 +301,4 @@ module.exports = async (req, res) => {
     return fail(res, status, status >= 500 && !e.code ? 'Erreur serveur. Réessayez dans un instant.' : e.message, e.code || '');
   }
 };
-module.exports._internals = { hostOf, ROOT_HOSTS };
+module.exports._internals = { hostOf, ROOT_HOSTS, configStatus };

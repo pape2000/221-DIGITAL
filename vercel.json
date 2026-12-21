@@ -8,6 +8,14 @@
       "destination": "/api/index?r=:path*"
     },
     {
+      "source": "/s/:site",
+      "destination": "/api/index?r=render&site=:site&p=/"
+    },
+    {
+      "source": "/s/:site/:path*",
+      "destination": "/api/index?r=render&site=:site&p=/:path*"
+    },
+    {
       "source": "/robots.txt",
       "has": [
         {
@@ -164,7 +172,14 @@
   ],
   "functions": {
     "api/index.js": {
-      "maxDuration": 30
+      "maxDuration": 60,
+      "includeFiles": "supabase/**"
     }
-  }
+  },
+  "crons": [
+    {
+      "path": "/api/cron/daily",
+      "schedule": "17 5 * * *"
+    }
+  ]
 }

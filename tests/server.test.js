@@ -212,3 +212,39 @@ test('robots.txt et sitemap.xml par site client', async () => {
   published.site.settings = { seo: { noindex: true } };
   assert.ok((await call(api, mkReq('GET', '/api/index?r=render&p=/robots.txt', null, { host: 'awa.221.digital' }))).body.includes('Disallow: /'));
 });
+test('adresse de prévisualisation /s/<site>/ : liens internes préfixés, pixel avec hôte', async () => {
+  published = { ...snapOf(themes[0]), rev: 3 };
+  const r = await call(api, mkReq('GET', '/api/index?r=render&site=awa&p=/', null, { host: 'test.vercel.app' }));
+  assert.strictEqual(r.statusCode, 200); assert.ok(r.body.includes('href="/s/awa/services"')); assert.ok(r.body.includes('&amp;h=awa.221.digital'));
+});
+test('pixel de fréquentation : empreinte serveur, robots ignorés', async () => {
+  rpcLog.length = 0;
+  const r = await call(api, mkReq('GET', '/api/t?p=%2Fcontact&h=awa.221.digital', null, { 'user-agent': 'Mozilla/5.0 (iPhone) Mobile', 'x-real-ip': '1.2.3.4' }));
+  assert.strictEqual(r.headers['content-type'], 'image/gif');
+  const c = rpcLog.find((x) => x.path === '/rest/v1/rpc/srv_track');
+  assert.ok(c && c.key === 'secret' && /^[a-f0-9]{32}$/.test(c.body.p_visitor) && c.body.p_device === 'mobile' && c.body.p_path === '/contact');
+  assert.ok(!JSON.stringify(c.body).includes('1.2.3.4'), 'aucune IP stockée');
+  rpcLog.length = 0; await call(api, mkReq('GET', '/api/t?p=/', null, { 'user-agent': 'Googlebot/2.1' }));
+  assert.ok(!rpcLog.some((x) => x.path === '/rest/v1/rpc/srv_track'));
+});
+test('santé : la note ne peut pas atteindre 100 si un contrôle n’est pas effectué', () => {
+  const H = require('../lib/health');
+  const all = Object.fromEntries(H.CHECKS.map(([k]) => [k, { status: 'ok' }]));
+  assert.strictEqual(H.score(all).score, 100);
+  assert.ok(H.score({ ...all, emails: { status: 'skipped' } }).score < 100);
+  assert.ok(H.score({ ...all, database: { status: 'down' } }).score <= 80);
+  assert.strictEqual(H.score({ ...all, database: { status: 'down' } }).executed, H.CHECKS.length);
+});
+test('webhook e-mail : signature Svix vérifiée', () => {
+  const M = require('../lib/mail'); const crypto = require('crypto');
+  const secret = 'whsec_' + Buffer.from('cle-de-test').toString('base64'); const ts = String(Math.floor(Date.now() / 1000)); const body = '{"type":"email.delivered"}';
+  const sig = crypto.createHmac('sha256', Buffer.from('cle-de-test')).update(`m1.${ts}.${body}`).digest('base64');
+  assert.ok(M.verifyWebhook({ 'svix-id': 'm1', 'svix-timestamp': ts, 'svix-signature': 'v1,' + sig }, body, secret));
+  assert.ok(!M.verifyWebhook({ 'svix-id': 'm1', 'svix-timestamp': ts, 'svix-signature': 'v1,' + sig }, body + ' ', secret));
+  assert.ok(!M.verifyWebhook({ 'svix-id': 'm1', 'svix-timestamp': String(+ts - 900), 'svix-signature': 'v1,' + sig }, body, secret));
+  assert.ok(!M.textToHtml('<script>x</script>').includes('<script>'));
+});
+test('e-mail non configuré : aucun envoi, erreur explicite', async () => {
+  const M = require('../lib/mail'); delete process.env.RESEND_API_KEY;
+  const r = await M.send({ to: 'a@b.c', subject: 's', text: 't' }); assert.ok(r.notConfigured && !r.ok);
+});

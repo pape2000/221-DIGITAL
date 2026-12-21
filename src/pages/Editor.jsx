@@ -19,12 +19,13 @@ const getIn = (obj, path) => path.split('.').reduce((c, k) => (c == null ? undef
 /* ---------- Image ---------- */
 function ImageField({ label, value, onChange, ws }) {
   const [pick, setPick] = useState(false);
+  if (!ws) return <Field label={label} hint="Adresse https d’une image"><Input value={value || ''} placeholder="https://…" onChange={(e) => onChange(e.target.value)} /></Field>;
   return <Field label={label}><div className="img-field">{value ? <img src={mediaUrl(value)} alt="" /> : <span className="muted">Aucune image</span>}<div className="row sm"><button className="link" onClick={() => setPick(true)}>{value ? 'Changer' : 'Choisir'}</button>{value && <button className="link danger" onClick={() => onChange('')}>Retirer</button>}</div></div>
     {pick && <MediaPicker ws={ws} onClose={() => setPick(false)} onPick={(r) => { onChange(r); setPick(false); }} />}</Field>;
 }
 
 /* ---------- Formulaire d'une section (aucun code à écrire) ---------- */
-function SectionForm({ sec, onChange, ws, pages }) {
+export function SectionForm({ sec, onChange, ws, pages }) {
   const def = T[sec.type] || T.text; const c = sec.content || {}; const st = sec.style || {};
   const setC = (k, v) => onChange({ ...sec, content: { ...c, [k]: v } });
   const setS = (k, v) => onChange({ ...sec, style: { ...st, [k]: v } });
@@ -60,6 +61,17 @@ function SectionForm({ sec, onChange, ws, pages }) {
   </div>;
 }
 
+/* ---------- Section de bibliothèque ---------- */
+function LibraryForm({ sec, tpl, onChange, ws, pages }) {
+  if (!tpl) return <div className="alert alert-warn">Cette section de bibliothèque n’est plus disponible ; elle reste affichée telle qu’elle a été publiée.</div>;
+  const c = sec.content || {};
+  if (tpl.kind === 'code') return <div className="sec-form"><p className="muted">Section « {tpl.name} » (version {tpl.version}) : seuls ses textes sont modifiables.</p>
+    {(tpl.definition.fields || []).map((f) => <Field key={f.key} label={f.label}><Input value={(c.values || {})[f.key] || ''} onChange={(e) => onChange({ ...sec, content: { ...c, values: { ...(c.values || {}), [f.key]: e.target.value } } })} /></Field>)}
+    {!(tpl.definition.fields || []).length && <p className="muted">Aucun texte modifiable.</p>}</div>;
+  const d = tpl.definition; const merged = { id: sec.id, type: d.base, content: { ...(d.content || {}), ...(c.overrides || {}) }, style: { ...(d.style || {}), ...(sec.style || {}) } };
+  return <><p className="muted">Section « {tpl.name} » (version {tpl.version}).</p><SectionForm sec={merged} ws={ws} pages={pages} onChange={(m) => onChange({ ...sec, content: { ...c, overrides: m.content }, style: m.style })} /></>;
+}
+
 /* ---------- Éditeur ---------- */
 export function Editor({ siteId, tab, route }) {
   const app = useApp(); const ws = app.workspace.id; const toast = useToast(); const [busy, run] = useAction();
@@ -78,7 +90,12 @@ export function Editor({ siteId, tab, route }) {
         q(sb.from('site_publications').select('rev, created_at, published_by').eq('site_id', siteId).order('rev', { ascending: false }).limit(20)),
         rpc('workspace_overview', { p_workspace: ws }),
       ]);
-      setSt({ loading: false, site, pages, sections, tv, pubs, ov });
+      const lib = await q(sb.from('section_templates').select('id, key, name, description, kind, min_plan_rank, versions:section_template_versions(id, version, status, definition)').eq('status', 'published'));
+      const used = sections.filter((x) => x.type === 'library').map((x) => x.content && x.content.template_version).filter(Boolean);
+      const usedVers = used.length ? await q(sb.from('section_template_versions').select('id, version, definition, template:section_templates(name, kind)').in('id', used)) : [];
+      const tplOf = {}; for (const v of usedVers) tplOf[v.id] = { kind: v.template.kind, name: v.template.name, version: v.version, definition: v.definition };
+      const latest = site.theme_id ? await q(sb.from('theme_versions').select('id, version').eq('theme_id', site.theme_id).eq('status', 'published').order('published_at', { ascending: false }).limit(1)) : [];
+      setSt({ loading: false, site, pages, sections, tv, pubs, ov, lib, tplOf, latestTheme: latest[0] || null });
       setPageId((p) => p || (pages[0] && pages[0].id));
     } catch (e) { setSt({ loading: false, error: errText(e) }); }
   }, [siteId, ws]);
@@ -113,7 +130,7 @@ export function Editor({ siteId, tab, route }) {
     if (st.loading || st.error) return null;
     const def = st.tv ? st.tv.definition : { tokens: {} };
     return { site: { name: st.site.name, settings: st.site.settings, navigation: st.site.navigation, branding: !(st.ov.plan && st.ov.plan.remove_branding) }, theme: { tokens: def.tokens },
-      pages: st.pages.map((p) => ({ path: p.path, title: p.title, seo: p.seo, sections: st.sections.filter((s) => s.page_id === p.id && s.visible).sort((a, b) => a.position - b.position) })) };
+      pages: st.pages.map((p) => ({ path: p.path, title: p.title, seo: p.seo, sections: st.sections.filter((s) => s.page_id === p.id && s.visible).sort((a, b) => a.position - b.position).map((s) => (s.type === 'library' ? { ...s, template: st.tplOf[s.content && s.content.template_version] } : s)) })) };
   }, [st]);
   const page = st.pages && st.pages.find((p) => p.id === pageId);
   const html = useMemo(() => (snap && page ? Render.renderPage(snap, page.path, { mediaBase: CONFIG.mediaBase, preview: true, link: () => '#' }) : ''), [snap, page]);
@@ -132,6 +149,11 @@ export function Editor({ siteId, tab, route }) {
   const site = st.site; const plan = st.ov.plan && st.ov.plan.id ? st.ov.plan : null;
   const unpublished = site.status === 'published' && site.draft_rev !== site.published_rev;
 
+  const addLibrary = (t) => run(async () => {
+    await flush(); const v = t.versions.filter((x) => x.status === 'published')[0]; if (!v) throw new Error('Section indisponible.');
+    const row = await q(sb.from('sections').insert({ page_id: pageId, type: 'library', position: secs.length, content: { template_version: v.id, values: Object.fromEntries((v.definition.fields || []).map((f) => [f.key, f.label])) } }).select().single());
+    setSt((o) => ({ ...o, sections: [...o.sections, row], tplOf: { ...o.tplOf, [v.id]: { kind: t.kind, name: t.name, version: v.version, definition: v.definition } } })); setSecId(row.id); setAddOpen(false);
+  }, 'Section ajoutée.');
   const addSection = (type) => run(async () => {
     await flush();
     const row = await q(sb.from('sections').insert({ page_id: pageId, type, position: secs.length, content: { title: T[type].label, items: T[type].items ? [{ title: 'Élément 1' }, { title: 'Élément 2' }] : undefined } }).select().single());
@@ -162,18 +184,19 @@ export function Editor({ siteId, tab, route }) {
             <div className="panel-sec"><div className="row between"><h3>Pages</h3>{plan && <button className="link" onClick={() => setPageModal({ title: '', path: '' })}>+ Page</button>}</div>
               <ul className="list">{st.pages.map((p) => <li key={p.id} className={p.id === pageId ? 'on' : ''}><button onClick={() => { setPageId(p.id); setSecId(null); }}>{p.title || p.path}<small>{p.path}</small>{!p.visible && <Badge>masquée</Badge>}</button><button className="icon-btn" onClick={() => setPageModal(p)} aria-label="Réglages de la page">⚙</button></li>)}</ul></div>
             {!sec ? <div className="panel-sec"><div className="row between"><h3>Sections</h3><button className="link" onClick={() => setAddOpen(true)}>+ Section</button></div>
-              <ul className="list">{secs.map((s, i) => <li key={s.id}><button onClick={() => setSecId(s.id)}>{(s.content && s.content.title) || (T[s.type] || {}).label}<small>{(T[s.type] || {}).label}</small>{!s.visible && <Badge>masquée</Badge>}</button><span className="row xs">{i > 0 && <button className="icon-btn" onClick={() => move(s, -1)} aria-label="Monter">↑</button>}{i < secs.length - 1 && <button className="icon-btn" onClick={() => move(s, 1)} aria-label="Descendre">↓</button>}</span></li>)}</ul>
+              <ul className="list">{secs.map((s, i) => <li key={s.id}><button onClick={() => setSecId(s.id)}>{s.type === 'library' ? ((st.tplOf[s.content && s.content.template_version] || {}).name || 'Section de bibliothèque') : (s.content && s.content.title) || (T[s.type] || {}).label}<small>{s.type === 'library' ? 'bibliothèque' : (T[s.type] || {}).label}</small>{!s.visible && <Badge>masquée</Badge>}</button><span className="row xs">{i > 0 && <button className="icon-btn" onClick={() => move(s, -1)} aria-label="Monter">↑</button>}{i < secs.length - 1 && <button className="icon-btn" onClick={() => move(s, 1)} aria-label="Descendre">↓</button>}</span></li>)}</ul>
               {!secs.length && <p className="muted">Cette page est vide. Ajoutez une première section.</p>}</div>
               : <div className="panel-sec"><div className="row between"><button className="link" onClick={() => setSecId(null)}>← Sections</button><span className="row xs"><button className="icon-btn" title={sec.visible ? 'Masquer' : 'Afficher'} onClick={() => updSection({ ...sec, visible: !sec.visible })}>{sec.visible ? '◉' : '○'}</button><button className="icon-btn" title="Dupliquer" onClick={() => dup(sec)}>⧉</button><button className="icon-btn danger" title="Supprimer" onClick={() => del(sec)}>🗑</button></span></div>
-                <h3>{(T[sec.type] || {}).label}</h3><SectionForm sec={sec} onChange={updSection} ws={ws} pages={st.pages} /></div>}
+                <h3>{sec.type === 'library' ? 'Section de la bibliothèque' : (T[sec.type] || {}).label}</h3>{sec.type === 'library' ? <LibraryForm sec={sec} tpl={st.tplOf[sec.content && sec.content.template_version]} onChange={updSection} ws={ws} pages={st.pages} /> : <SectionForm sec={sec} onChange={updSection} ws={ws} pages={st.pages} />}</div>}
           </>}
-          {tab === 'design' && <DesignPanel site={site} def={def} tv={st.tv} plan={plan} ws={ws} updSite={updSite} reload={load} siteId={siteId} />}
+          {tab === 'design' && <DesignPanel site={site} def={def} tv={st.tv} plan={plan} ws={ws} updSite={updSite} reload={load} siteId={siteId} latest={st.latestTheme} />}
           {tab === 'parametres' && <SettingsPanel site={site} pages={st.pages} ws={ws} updSite={updSite} />}
           {tab === 'publication' && <PublishPanel site={site} pubs={st.pubs} plan={plan} reload={load} siteId={siteId} unpublished={unpublished} flush={flush} />}
         </aside>
         <div className="ed-preview"><div className="frame-wrap" style={{ width: DEVICES[device][1] }}><iframe ref={frame} title="Aperçu" sandbox="allow-same-origin" srcDoc={html} /></div></div>
       </div>
-      {addOpen && <Modal title="Ajouter une section" onClose={() => setAddOpen(false)} wide><div className="type-grid">{allowed.map((k) => <button key={k} className="type-card" onClick={() => addSection(k)}><strong>{T[k].label}</strong><small>{T[k].fields.map((f) => FL[f]).join(', ')}{T[k].items ? ', ' + T[k].items.label.toLowerCase() : ''}</small></button>)}</div></Modal>}
+      {addOpen && <Modal title="Ajouter une section" onClose={() => setAddOpen(false)} wide><h3 className="h3">Sections du thème</h3><div className="type-grid">{allowed.map((k) => <button key={k} className="type-card" onClick={() => addSection(k)}><strong>{T[k].label}</strong><small>{T[k].fields.map((f) => FL[f]).join(', ')}{T[k].items ? ', ' + T[k].items.label.toLowerCase() : ''}</small></button>)}</div>
+        {st.lib.length > 0 && <><h3 className="h3">Bibliothèque 221 Digital</h3><div className="type-grid">{st.lib.map((t) => { const ok = plan && plan.rank >= t.min_plan_rank; return <button key={t.id} className="type-card" disabled={!ok} onClick={() => addLibrary(t)}><strong>{t.name}</strong><small>{t.description || (t.kind === 'code' ? 'Section prête à l’emploi' : 'Préréglage modifiable')}{!ok ? ' — formule supérieure requise' : ''}</small></button>; })}</div></>}</Modal>}
       {pageModal && <PageModal page={pageModal} pages={st.pages} siteId={siteId} onClose={() => setPageModal(null)} onSaved={async (id) => { setPageModal(null); await load(); if (id) setPageId(id); }} updPage={updPage} />}
     </div>
   );
@@ -197,7 +220,7 @@ function PageModal({ page, pages, siteId, onClose, onSaved, updPage }) {
   </Modal>;
 }
 
-function DesignPanel({ site, def, tv, plan, ws, updSite, reload, siteId }) {
+function DesignPanel({ site, def, tv, plan, ws, updSite, reload, siteId, latest }) {
   const s = site.settings || {}; const [busy, run] = useAction(); const [themes, setThemes] = useState(null);
   const opts = def.options && def.options.length ? def.options : ['colors.primary', 'colors.secondary', 'colors.background', 'colors.text', 'fonts.heading', 'fonts.body', 'radius'];
   const val = (k) => { const v = getIn(s, 'design.' + k); return v != null && v !== '' ? v : getIn(def.tokens || {}, k); };
@@ -206,6 +229,7 @@ function DesignPanel({ site, def, tv, plan, ws, updSite, reload, siteId }) {
   return <div className="panel-sec">
     <h3>Thème : {tv ? tv.theme.name + ' ' + tv.version : '—'}</h3>
     <p className="muted">Vos réglages s’appliquent à votre site uniquement : le thème d’origine n’est jamais modifié.</p>
+    {latest && tv && latest.id !== tv.id && <div className="alert alert-info">Nouvelle version {latest.version} du thème disponible. <button className="link" disabled={busy} onClick={() => confirm('Passer à la version ' + latest.version + ' ? Vos textes, images et réglages sont conservés ; vérifiez l’aperçu avant de republier.') && run(async () => { await rpc('update_site_theme_version', { p_site: siteId }); await reload(); }, 'Thème mis à jour (brouillon).')}>Mettre à jour le thème</button></div>}
     {opts.map((k) => k.startsWith('colors.') ? <Field key={k} label={LABELS[k] || k}><div className="row sm"><input type="color" value={val(k) || '#000000'} onChange={(e) => set(k, e.target.value)} /><Input value={val(k) || ''} maxLength={7} onChange={(e) => /^#[0-9a-fA-F]{0,6}$/.test(e.target.value) && set(k, e.target.value)} /></div></Field>
       : k.startsWith('fonts.') ? <Field key={k} label={LABELS[k]}><Select value={val(k) || 'Inter'} onChange={(e) => set(k, e.target.value)} options={Object.keys(Render.FONTS).map((f) => ({ value: f, label: f }))} /></Field>
       : k === 'radius' ? <Field key={k} label={LABELS.radius + ' : ' + (val('radius') ?? 14) + ' px'}><input type="range" min="0" max="32" value={val('radius') ?? 14} onChange={(e) => set('radius', +e.target.value)} /></Field> : null)}

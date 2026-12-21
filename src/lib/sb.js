@@ -45,6 +45,13 @@ export async function api(path, body) {
   if (!r.ok || j.ok === false) throw new Error(j.error || 'Erreur ' + r.status);
   return j;
 }
+export async function apiGet(path) {
+  const { data: { session } } = await sb.auth.getSession();
+  const r = await fetch('/api/' + path, { headers: { Authorization: 'Bearer ' + (session ? session.access_token : '') } });
+  const j = await r.json().catch(() => ({ ok: false, error: 'Réponse invalide du serveur.' }));
+  if (!r.ok || j.ok === false) throw new Error(j.error || 'Erreur ' + r.status);
+  return j;
+}
 export const fmtXof = (n) => new Intl.NumberFormat('fr-FR').format(n || 0) + ' FCFA';
 export const fmtDate = (d) => (d ? new Date(d).toLocaleDateString('fr-FR', { day: '2-digit', month: 'short', year: 'numeric' }) : '—');
 export const fmtDateTime = (d) => (d ? new Date(d).toLocaleString('fr-FR', { dateStyle: 'short', timeStyle: 'short' }) : '—');

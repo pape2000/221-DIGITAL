@@ -53,3 +53,22 @@ DNS : `*.221.digital` (sous-domaines des sites clients) vers Vercel, domaine gé
 
 Cette branche ne modifie ni `main` ni la production. Retour : ne pas fusionner la branche, ou `git checkout cbe09b2`.
 Sauvegardes de référence : `BACKUP_221_DIGITAL_2026-12-21_19-00` et `BACKUP_TERANGARESTO_2026-12-21_19-00` (jamais modifiées).
+
+## Administration avancée (21/12/2026, 2ᵉ partie)
+
+Migrations `20261221210000_admin_avance.sql` et `20261221220000_server_gateway.sql` : fréquentation réelle (pixel sans cookie, empreinte mensuelle),
+statistiques par période avec comparaison, notifications d'administration, rappels d'abonnement (J-7, J-3, J-1, J+1), mail collectif (file, lots, reprise, preuve de distribution),
+bibliothèque de sections (visuelles / code contrôlé isolé), santé du système (note sur 100 documentée), centre de contrôle, paramètres journalisés, délai de grâce réglable.
+
+Écrans : `#/admin` (vue d'ensemble), `/controle`, `/statistiques`, `/rapports`, `/sites`, `/clients/<id>`, `/abonnements`, `/paiements`, `/domaines`, `/canaux`,
+`/notifications`, `/rappels`, `/mail`, `/themes`, `/sections`, `/formules`, `/sante`, `/securite`, `/parametres`, `/journaux`.
+Sites publiés consultables sans DNS : `/s/<sous-domaine>/`.
+
+Variables supplémentaires : `APP_ENV` (`test`/`production`), `TRACK_SALT_SECRET`, `CRON_SECRET`, `RESEND_API_KEY`, `EMAIL_FROM`, `RESEND_WEBHOOK_SECRET`,
+`SERVER_GATEWAY_KEY` (si pas de clé service_role), `SETUP_TOKEN`, `POSTGRES_URL_NON_POOLING` (intégration Supabase ⇄ Vercel),
+`TEST_OWNER_EMAIL`, `TEST_OWNER_PASSWORD`, `TEST_CLIENT_EMAIL`, `TEST_CLIENT_PASSWORD` (environnement de test uniquement).
+
+Installation d'une base vide : `POST /api/admin/setup` avec l'en-tête `x-setup-token` (applique migrations, données de départ, thèmes et, en test, comptes et démonstrations ; idempotent).
+Commandes et ventes des clients : non proposées par les sites 221 Digital à ce jour (aucune donnée, aucun écran fictif).
+
+Tests : `npm test` (25), `npm run test:db -- "<dsn>"` (47), `npm run test:admin -- "<dsn>"` (12).
